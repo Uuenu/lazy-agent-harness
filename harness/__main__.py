@@ -4,6 +4,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .env import load_dotenv
 from .llm import LLMClient
@@ -27,6 +28,9 @@ def main(argv=None) -> int:
         print(f"missing env: {', '.join(missing)}", file=sys.stderr)
         return 2
     key = os.environ.get("LLM_API_KEY", "")
+    host = urlparse(os.environ["LLM_BASE_URL"]).hostname or ""
+    if key and os.environ["LLM_BASE_URL"].startswith("http://") and host not in ("localhost", "127.0.0.1", "::1"):
+        print(f"warning: LLM_API_KEY is sent over plain HTTP to {host}", file=sys.stderr)
     llm = LLMClient(os.environ["LLM_BASE_URL"], key, os.environ["LLM_MODEL"])
     cfg = AgentConfig(lazy=not a.eager, compaction=not a.no_compaction, window=a.window, max_steps=a.max_steps)
     run_dir = Path("runs") / time.strftime("%Y%m%d-%H%M%S")
