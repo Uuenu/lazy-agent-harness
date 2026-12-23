@@ -162,3 +162,16 @@ def test_compaction_result_is_below_target(tmp_path):
             overhead = len(json.dumps(llm.payloads[0]["tools"])) // 4
             assert r["after_est"] + overhead <= 0.375 * 6000 + 1
 
+
+def test_truncated_summary_is_flagged_and_backed_by_digest(tmp_path):
+    def fn(payload):
+        last = payload["messages"][-1]
+        if last["role"] == "user" and str(last["content"]).startswith(SUMMARY_MARKER):
+            return sized(payload, resp("half a summ", finish="length"))
+        return base(payload)
+    base, _ = responder(30)
+    agent, llm = make_agent(tmp_path, [fn] * 200, window=6000, tool_output_limit=1500)
+    res = agent.run("T")
+    assert res.compactions >= 1
+    task_msg = agent.messages[1]["content"]
+    assert "half a summ" in task_msg and "cut off by max_tokens" in task_msg and "Automatic digest" in task_msg

@@ -138,10 +138,15 @@ class Agent:
         def fn(msgs: list[dict]) -> str | None:
             resp = self.llm.complete(self._payload(msgs))  # same tools + tool_choice: stays in cache
             self._log_usage(step, "summary", resp, len(msgs), -1)
-            m = resp["choices"][0]["message"]
+            choice = resp["choices"][0]
+            m = choice.get("message") or {}
             if m.get("tool_calls"):
                 return None
-            return (m.get("content") or "").strip() or None
+            text = (m.get("content") or "").strip()
+            if text and choice.get("finish_reason") == "length":   # cut by max_tokens: keep it, add the digest
+                self._event("summary_truncated", step=step)
+                return text + "\n\n[The summary above was cut off by max_tokens.]\n" + digest(msgs[:-1])
+            return text or None
         return fn
 
     def _compact(self, step: int, est: int, reason: str):
