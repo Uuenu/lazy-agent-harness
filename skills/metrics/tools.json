@@ -1,0 +1,81 @@
+[
+ {
+  "name": "metrics_query",
+  "description": "Run a PromQL query over a time range and return the series.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "description": "PromQL expression"
+    },
+    "start": {
+     "type": "string",
+     "description": "RFC3339 start time"
+    },
+    "end": {
+     "type": "string",
+     "description": "RFC3339 end time"
+    },
+    "step": {
+     "type": "string",
+     "description": "Resolution step, e.g. 30s"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "metrics_labels",
+  "description": "List label names or values of a metric.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "metric": {
+     "type": "string",
+     "description": "Metric name"
+    },
+    "label": {
+     "type": "string",
+     "description": "If set, list values of this label"
+    }
+   },
+   "required": [
+    "metric"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "dashboard_snapshot",
+  "description": "Render a dashboard panel to a PNG snapshot and return its URL.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "dashboard_uid": {
+     "type": "string",
+     "description": "Dashboard UID"
+    },
+    "panel_id": {
+     "type": "integer",
+     "description": "Panel id"
+    },
+    "from_time": {
+     "type": "string",
+     "description": "Start, e.g. now-6h"
+    },
+    "to_time": {
+     "type": "string",
+     "description": "End, e.g. now"
+    }
+   },
+   "required": [
+    "dashboard_uid"
+   ],
+   "additionalProperties": false
+  }
+ }
+]

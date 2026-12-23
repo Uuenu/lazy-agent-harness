@@ -1,0 +1,90 @@
+[
+ {
+  "name": "db_query",
+  "description": "Execute a read-only SQL query and return up to max_rows rows as a table.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "database": {
+     "type": "string",
+     "description": "Database name"
+    },
+    "sql": {
+     "type": "string",
+     "description": "SQL text, SELECT only"
+    },
+    "params": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Positional parameters"
+    },
+    "max_rows": {
+     "type": "integer",
+     "description": "Row limit"
+    },
+    "timeout_ms": {
+     "type": "integer",
+     "description": "Statement timeout"
+    }
+   },
+   "required": [
+    "database",
+    "sql"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "db_schema",
+  "description": "Describe tables, columns, indexes and foreign keys.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "database": {
+     "type": "string",
+     "description": "Database name"
+    },
+    "table": {
+     "type": "string",
+     "description": "Table name; empty lists tables"
+    },
+    "include_indexes": {
+     "type": "boolean",
+     "description": "Include indexes"
+    }
+   },
+   "required": [
+    "database"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "db_explain",
+  "description": "Return the query plan for a SQL statement.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "database": {
+     "type": "string",
+     "description": "Database name"
+    },
+    "sql": {
+     "type": "string",
+     "description": "SQL text"
+    },
+    "analyze": {
+     "type": "boolean",
+     "description": "Run EXPLAIN ANALYZE"
+    }
+   },
+   "required": [
+    "database",
+    "sql"
+   ],
+   "additionalProperties": false
+  }
+ }
+]

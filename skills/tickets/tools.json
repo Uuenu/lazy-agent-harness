@@ -1,0 +1,117 @@
+[
+ {
+  "name": "ticket_search",
+  "description": "Search tickets by text, status, assignee and labels.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "Full-text query"
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "open",
+      "in_progress",
+      "resolved",
+      "closed"
+     ],
+     "description": "Ticket status"
+    },
+    "assignee": {
+     "type": "string",
+     "description": "Assignee login"
+    },
+    "labels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Labels, all must match"
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum results"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "ticket_get",
+  "description": "Get a ticket with its comments and history.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "ticket_id": {
+     "type": "string",
+     "description": "Ticket id, e.g. OPS-1234"
+    },
+    "include_history": {
+     "type": "boolean",
+     "description": "Include field history"
+    }
+   },
+   "required": [
+    "ticket_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "ticket_comment",
+  "description": "Add a comment to a ticket.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "ticket_id": {
+     "type": "string",
+     "description": "Ticket id"
+    },
+    "body": {
+     "type": "string",
+     "description": "Markdown body"
+    },
+    "internal": {
+     "type": "boolean",
+     "description": "Visible to staff only"
+    }
+   },
+   "required": [
+    "ticket_id",
+    "body"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ },
+ {
+  "name": "ticket_transition",
+  "description": "Move a ticket to another status.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "ticket_id": {
+     "type": "string",
+     "description": "Ticket id"
+    },
+    "status": {
+     "type": "string",
+     "description": "Target status"
+    },
+    "resolution": {
+     "type": "string",
+     "description": "Resolution when closing"
+    }
+   },
+   "required": [
+    "ticket_id",
+    "status"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ }
+]

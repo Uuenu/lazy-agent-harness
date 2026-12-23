@@ -1,0 +1,89 @@
+[
+ {
+  "name": "blob_list",
+  "description": "List objects in a bucket under a prefix.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "bucket": {
+     "type": "string",
+     "description": "Bucket name"
+    },
+    "prefix": {
+     "type": "string",
+     "description": "Key prefix"
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum keys"
+    },
+    "recursive": {
+     "type": "boolean",
+     "description": "List recursively"
+    }
+   },
+   "required": [
+    "bucket"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "blob_read",
+  "description": "Read an object; text is returned as is, binary as base64.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "bucket": {
+     "type": "string",
+     "description": "Bucket name"
+    },
+    "key": {
+     "type": "string",
+     "description": "Object key"
+    },
+    "byte_range": {
+     "type": "string",
+     "description": "Range like 0-1023"
+    }
+   },
+   "required": [
+    "bucket",
+    "key"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "blob_write",
+  "description": "Write text content to an object.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "bucket": {
+     "type": "string",
+     "description": "Bucket name"
+    },
+    "key": {
+     "type": "string",
+     "description": "Object key"
+    },
+    "content": {
+     "type": "string",
+     "description": "Text content"
+    },
+    "content_type": {
+     "type": "string",
+     "description": "MIME type"
+    }
+   },
+   "required": [
+    "bucket",
+    "key",
+    "content"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ }
+]

@@ -1,0 +1,89 @@
+[
+ {
+  "name": "chat_post",
+  "description": "Post a message to a chat channel, optionally in a thread.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "channel": {
+     "type": "string",
+     "description": "Channel name, e.g. #ops"
+    },
+    "text": {
+     "type": "string",
+     "description": "Message text"
+    },
+    "thread_ts": {
+     "type": "string",
+     "description": "Thread timestamp to reply in"
+    },
+    "mentions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Users to mention"
+    }
+   },
+   "required": [
+    "channel",
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ },
+ {
+  "name": "page_oncall",
+  "description": "Page the on-call person of a team.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "team": {
+     "type": "string",
+     "description": "Team name"
+    },
+    "summary": {
+     "type": "string",
+     "description": "Short summary"
+    },
+    "severity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "high",
+      "critical"
+     ],
+     "description": "Severity"
+    }
+   },
+   "required": [
+    "team",
+    "summary"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ },
+ {
+  "name": "oncall_who",
+  "description": "Return who is on call for a team now or at a given time.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "team": {
+     "type": "string",
+     "description": "Team name"
+    },
+    "at": {
+     "type": "string",
+     "description": "RFC3339 time"
+    }
+   },
+   "required": [
+    "team"
+   ],
+   "additionalProperties": false
+  }
+ }
+]
