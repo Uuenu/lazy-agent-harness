@@ -80,3 +80,13 @@ def test_baseline_bash_does_not_see_the_real_key_or_home(tmp_path, monkeypatch):
     assert "sk-real-key-do-not-leak" not in seen["out"] and "k= " in seen["out"]
     assert os.path.expanduser("~") not in seen["out"].split("h=")[1]
     assert os.environ["LLM_API_KEY"] == "sk-real-key-do-not-leak"          # restored afterwards
+
+
+def test_catastrophic_regex_does_not_hang(tmp_path):
+    import time
+    env = IncidentEnv(tmp_path / "w", seed=0)
+    env.regex_timeout = 1.0
+    t = time.time()
+    out = env.log_search(env.incidents[0]["log"], r"(.*.*)*X")
+    assert time.time() - t < 5 and "took longer" in out
+    assert "matches=" in env.log_search(env.incidents[0]["log"], "ERROR")

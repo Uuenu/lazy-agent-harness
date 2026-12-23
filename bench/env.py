@@ -9,6 +9,8 @@ import hashlib
 import hmac
 import random
 import secrets
+import subprocess
+import sys
 import re
 from pathlib import Path
 
@@ -20,7 +22,15 @@ MSGS = ["request handled", "cache refreshed", "heartbeat ok", "connection reused
         "metrics flushed", "session renewed", "token validated", "config reloaded", "gc pause 12ms"]
 
 
+_GREP = ("import re, sys\nrx = re.compile(sys.argv[2])\n"
+         "for ln in open(sys.argv[1], encoding='utf-8'):\n"
+         "    ln = ln.rstrip('\\n')\n"
+         "    if rx.search(ln): print(ln)\n")
+
+
 class IncidentEnv:
+    regex_timeout = 5.0
+
     def __init__(self, workdir: Path, seed: int = 0, n: int = 14, log_lines: int = 600, err_rate: float = 0.35,
                  secret: bytes | None = None):
         self.workdir = Path(workdir)
@@ -145,10 +155,18 @@ class IncidentEnv:
         if not p.is_relative_to(self.workdir.resolve()) or not p.is_file():
             return f"Error: log file '{file}' not found. Logs are under logs/."
         try:
-            rx = re.compile(pattern)
+            re.compile(pattern)
         except re.error as e:
             return f"Error: bad regular expression: {e}"
-        hits = [ln for ln in p.read_text().splitlines() if rx.search(ln)]
+        # A model-written pattern can backtrack catastrophically, e.g. (.*.*)*X: run it in a
+        # separate process with a timeout so it cannot freeze the harness.
+        try:
+            r = subprocess.run([sys.executable, "-I", "-c", _GREP, str(p), pattern],
+                               capture_output=True, text=True, timeout=self.regex_timeout)
+        except subprocess.TimeoutExpired:
+            return (f"Error: the pattern took longer than {self.regex_timeout:g}s (catastrophic backtracking?). "
+                    "Nothing was returned. Use a simpler pattern, e.g. 'ERROR'.")
+        hits = r.stdout.splitlines()
         return f"LOG {file} matches={len(hits)}\n" + "\n".join(hits[:max_results])
 
     def config_get(self, key: str) -> str:
