@@ -45,7 +45,7 @@ class AgentConfig:
     window: int = 32_000
     max_steps: int = 300
     max_tokens: int = 4096
-    temperature: float = 0.1
+    temperature: float | None = None   # None: omitted (Claude 4.7+ rejects temperature < 1)
     tool_output_limit: int = 6000
     bash_timeout: float = 120
     max_empty_retries: int = 2
@@ -120,8 +120,11 @@ class Agent:
 
     # ---------- requests ----------
     def _payload(self, messages: list[dict]) -> dict:
-        return {"model": self.model, "messages": messages, "tools": self.tools, "tool_choice": "auto",
-                "temperature": self.cfg.temperature, "max_tokens": self.cfg.max_tokens}
+        p = {"model": self.model, "messages": messages, "tools": self.tools, "tool_choice": "auto",
+             "max_tokens": self.cfg.max_tokens}
+        if self.cfg.temperature is not None:
+            p["temperature"] = self.cfg.temperature
+        return p
 
     def _view(self) -> list[dict]:
         if self.cfg.context != "sliding":
