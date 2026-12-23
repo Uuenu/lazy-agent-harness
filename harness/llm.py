@@ -104,7 +104,8 @@ class LLMClient:
         for attempt in range(self.max_retries + 1):
             try:
                 res = self.transport(self.url, body, self._headers(), self.timeout)
-            except (requests.ConnectionError, requests.Timeout) as e:
+            except (requests.ConnectionError, requests.Timeout,
+                    requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError) as e:
                 last = f"{type(e).__name__}: {e}"
                 retry_after = None
             else:
@@ -120,7 +121,7 @@ class LLMClient:
                     raise LLMAuthError(f"HTTP {res.status}: {res.body[:200]}")
                 elif res.status in (400, 413) and is_overflow_message(res.body):
                     raise LLMContextOverflow(f"HTTP {res.status}: {res.body[:300]}")
-                elif res.status in self.RETRY_STATUS:
+                elif res.status in self.RETRY_STATUS or res.status >= 500:   # incl. Anthropic 529 Overloaded
                     last = f"HTTP {res.status}: {res.body[:200]}"
                     retry_after = res.headers.get("Retry-After") or res.headers.get("retry-after")
                 else:

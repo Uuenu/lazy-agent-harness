@@ -62,3 +62,16 @@ def test_backoff_is_bounded_and_jittered():
     c, _, _ = client([], backoff_base=1, backoff_cap=4)
     ds = [c._delay(a, None) for a in range(10)]
     assert all(0 <= d <= 4 for d in ds) and len(set(ds)) > 1
+
+
+def test_retries_any_5xx_including_529_overloaded():
+    c, calls, _ = client([HTTPResult(529, '{"type":"overloaded_error"}'), HTTPResult(200, OK)])
+    c.complete({})
+    assert len(calls) == 2
+
+
+def test_retries_broken_stream_errors():
+    c, calls, _ = client([requests.exceptions.ChunkedEncodingError("cut"),
+                          requests.exceptions.ContentDecodingError("gzip"), HTTPResult(200, OK)])
+    c.complete({})
+    assert len(calls) == 3
