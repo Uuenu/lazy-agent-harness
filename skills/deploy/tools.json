@@ -1,0 +1,90 @@
+[
+ {
+  "name": "release_list",
+  "description": "List recent releases of a service with versions, authors and status.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "service": {
+     "type": "string",
+     "description": "Service name"
+    },
+    "environment": {
+     "type": "string",
+     "enum": [
+      "staging",
+      "production"
+     ],
+     "description": "Environment"
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum releases"
+    }
+   },
+   "required": [
+    "service"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "deploy_start",
+  "description": "Deploy a version of a service to an environment.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "service": {
+     "type": "string",
+     "description": "Service name"
+    },
+    "version": {
+     "type": "string",
+     "description": "Version or git sha"
+    },
+    "environment": {
+     "type": "string",
+     "description": "Target environment"
+    },
+    "canary_percent": {
+     "type": "integer",
+     "description": "Initial canary traffic percent"
+    }
+   },
+   "required": [
+    "service",
+    "version",
+    "environment"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ },
+ {
+  "name": "deploy_rollback",
+  "description": "Roll a service back to its previous release.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "service": {
+     "type": "string",
+     "description": "Service name"
+    },
+    "environment": {
+     "type": "string",
+     "description": "Environment"
+    },
+    "reason": {
+     "type": "string",
+     "description": "Reason for the audit log"
+    }
+   },
+   "required": [
+    "service",
+    "environment"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ }
+]

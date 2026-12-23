@@ -1,0 +1,82 @@
+[
+ {
+  "variant": "original",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 73,
+  "prompt_tokens_avg": 936912,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 5589,
+  "max_context_max": 18391,
+  "compactions_avg": 0.0
+ },
+ {
+  "variant": "lazy",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 74,
+  "prompt_tokens_avg": 855675,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 7791,
+  "max_context_max": 19394,
+  "compactions_avg": 0.0
+ },
+ {
+  "variant": "compact",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 68,
+  "prompt_tokens_avg": 932755,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 5849,
+  "max_context_max": 20954,
+  "compactions_avg": 0.0
+ },
+ {
+  "variant": "full",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 73,
+  "prompt_tokens_avg": 825909,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 7439,
+  "max_context_max": 17166,
+  "compactions_avg": 0.0
+ },
+ {
+  "variant": "sliding",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 74,
+  "prompt_tokens_avg": 811042,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 7479,
+  "max_context_max": 17076,
+  "compactions_avg": 0.0
+ }
+]

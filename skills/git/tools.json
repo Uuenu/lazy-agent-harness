@@ -1,0 +1,136 @@
+[
+ {
+  "name": "git_log",
+  "description": "Show commit history of a repository, newest first, optionally filtered by path, author and date range.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "repo": {
+     "type": "string",
+     "description": "Repository path"
+    },
+    "path": {
+     "type": "string",
+     "description": "Only commits touching this path"
+    },
+    "author": {
+     "type": "string",
+     "description": "Author name or email substring"
+    },
+    "since": {
+     "type": "string",
+     "description": "ISO date, inclusive"
+    },
+    "until": {
+     "type": "string",
+     "description": "ISO date, exclusive"
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Maximum number of commits"
+    }
+   },
+   "required": [
+    "repo"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "git_diff",
+  "description": "Show the diff between two revisions, or of the working tree against HEAD.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "repo": {
+     "type": "string",
+     "description": "Repository path"
+    },
+    "from_rev": {
+     "type": "string",
+     "description": "Base revision"
+    },
+    "to_rev": {
+     "type": "string",
+     "description": "Target revision; empty means working tree"
+    },
+    "paths": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Limit to these paths"
+    },
+    "context_lines": {
+     "type": "integer",
+     "description": "Lines of context"
+    }
+   },
+   "required": [
+    "repo"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "git_commit",
+  "description": "Stage the given paths and create a commit with the message.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "repo": {
+     "type": "string",
+     "description": "Repository path"
+    },
+    "paths": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Paths to stage"
+    },
+    "message": {
+     "type": "string",
+     "description": "Commit message"
+    },
+    "amend": {
+     "type": "boolean",
+     "description": "Amend the previous commit"
+    }
+   },
+   "required": [
+    "repo",
+    "message"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ },
+ {
+  "name": "git_revert",
+  "description": "Create a commit that reverts the given revision.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "repo": {
+     "type": "string",
+     "description": "Repository path"
+    },
+    "rev": {
+     "type": "string",
+     "description": "Revision to revert"
+    },
+    "no_commit": {
+     "type": "boolean",
+     "description": "Apply without committing"
+    }
+   },
+   "required": [
+    "repo",
+    "rev"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ }
+]

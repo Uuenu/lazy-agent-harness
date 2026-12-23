@@ -1,0 +1,7 @@
+[
+  {"name": "config_get", "description": "Read a key from config/live.conf.",
+   "parameters": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"], "additionalProperties": false}},
+  {"name": "config_set", "side_effect": true, "description": "Set key=value in config/live.conf.",
+   "parameters": {"type": "object", "properties": {"key": {"type": "string"}, "value": {"type": "string"}},
+     "required": ["key", "value"], "additionalProperties": false}}
+]

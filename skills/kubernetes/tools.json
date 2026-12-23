@@ -1,0 +1,139 @@
+[
+ {
+  "name": "k8s_get",
+  "description": "List or get resources of a kind in a namespace, with label selectors and output fields.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "pod",
+      "deployment",
+      "service",
+      "configmap",
+      "job",
+      "node"
+     ],
+     "description": "Resource kind"
+    },
+    "namespace": {
+     "type": "string",
+     "description": "Namespace"
+    },
+    "name": {
+     "type": "string",
+     "description": "Resource name; empty lists all"
+    },
+    "selector": {
+     "type": "string",
+     "description": "Label selector, e.g. app=web,tier!=db"
+    },
+    "fields": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "JSON paths to include in the output"
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "k8s_logs",
+  "description": "Fetch container logs of a pod.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "type": "string",
+     "description": "Namespace"
+    },
+    "pod": {
+     "type": "string",
+     "description": "Pod name"
+    },
+    "container": {
+     "type": "string",
+     "description": "Container name"
+    },
+    "since_seconds": {
+     "type": "integer",
+     "description": "Only logs newer than this"
+    },
+    "tail_lines": {
+     "type": "integer",
+     "description": "Number of last lines"
+    },
+    "previous": {
+     "type": "boolean",
+     "description": "Logs of the previous container instance"
+    }
+   },
+   "required": [
+    "namespace",
+    "pod"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "k8s_scale",
+  "description": "Scale a deployment to the given number of replicas.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "type": "string",
+     "description": "Namespace"
+    },
+    "deployment": {
+     "type": "string",
+     "description": "Deployment name"
+    },
+    "replicas": {
+     "type": "integer",
+     "description": "Desired replicas"
+    }
+   },
+   "required": [
+    "namespace",
+    "deployment",
+    "replicas"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ },
+ {
+  "name": "k8s_rollout_restart",
+  "description": "Restart all pods of a deployment by a rolling update.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "type": "string",
+     "description": "Namespace"
+    },
+    "deployment": {
+     "type": "string",
+     "description": "Deployment name"
+    },
+    "wait": {
+     "type": "boolean",
+     "description": "Wait until the rollout finishes"
+    }
+   },
+   "required": [
+    "namespace",
+    "deployment"
+   ],
+   "additionalProperties": false
+  },
+  "side_effect": true
+ }
+]

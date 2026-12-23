@@ -1,102 +1,103 @@
-# Дизайн
+# Design
 
-## Что сломано в исходном цикле
+## What is broken in the original loop
 
-Каждый пункт воспроизведён запуском `baseline/agent_original.py` с подставными ответами модели.
+Each item was reproduced by running `baseline/agent_original.py` against scripted model replies (`tests/test_baseline_bugs.py`).
 
-| Проблема | Что происходит | Решение |
+| Problem | What happens | Fix |
 | --- | --- | --- |
-| Несколько `tool_calls` в одном ответе | Ответ разбивается на несколько `assistant` с повтором текста | Одно `assistant`, затем все `tool` |
-| Невалидный JSON в `arguments` | `JSONDecodeError`, агент падает | Вернуть ошибку модели, в историю записать `{}` |
-| HTTP 429/5xx, обрыв сети | `HTTPError`, агент падает | Ретраи с backoff и jitter |
-| Переполнение окна (HTTP 400) | `HTTPError`, агент падает | Compaction и один повтор |
-| Нет таймаута у `requests.post` | Возможно вечное ожидание | Явные таймауты |
-| Вывод тула без лимита | `seq 1 400000` кладёт в контекст 2,7 млн символов | Начало и конец, полный вывод в файл |
-| Пустой ответ модели | Считается успешным завершением | Один-два раза попросить продолжить, затем статус ошибки |
-| `finish_reason=length` не читается | Обрезанный ответ принят за полный | Не исполнять обрезанный вызов, попросить разбить |
-| Ключ LLM в окружении виден из `bash` | `echo $LLM_API_KEY` выводит ключ | Убирать из env дочернего процесса |
-| Таймаут команды | Убит только shell, дочерние процессы живут | Убивать группу процессов |
-| `shell=True` | Запускается `sh`, хотя тул называется `bash` | Явно `bash -c` |
-| Нет учёта токенов | Нечего сравнивать | Писать `usage` каждого шага в JSONL |
+| Several `tool_calls` in one reply | The reply is split into several `assistant` messages with the text repeated | One `assistant`, then all the `tool` messages |
+| Invalid JSON in `arguments` | `JSONDecodeError`, the agent crashes | Return the error to the model, store `{}` in history |
+| HTTP 429/5xx, network drop | `HTTPError`, the agent crashes | Retries with backoff and jitter |
+| Context window overflow (HTTP 400) | `HTTPError`, the agent crashes | Compaction and one retry |
+| No timeout on `requests.post` | Possible infinite wait | Explicit timeouts |
+| Unlimited tool output | `seq 1 400000` puts 2.7M characters into the context | Head and tail, full output in a file |
+| Empty model reply | Treated as successful completion | Ask to continue once or twice, then an error status |
+| `finish_reason=length` is ignored | A truncated reply is taken as complete | Do not execute a truncated call, ask to split the work |
+| The LLM key in the environment is visible from `bash` | `echo $LLM_API_KEY` prints the key | Strip it from the child process environment |
+| Command timeout | Only the shell is killed, child processes live on | Kill the process group |
+| `shell=True` | Runs `sh`, although the tool is called `bash` | Explicit `bash -c` |
+| No token accounting | Nothing to compare | Write `usage` of every step to JSONL |
 
-## Ленивая подгрузка
+## Lazy loading
 
-Описания тулов стоят в самом начале промпта: `tools → system → messages`. Добавил тул в `tools` посреди сессии — сбросил весь кэш. Поэтому массив `tools` постоянный, из трёх элементов:
+Tool descriptions sit at the very start of the prompt: `tools → system → messages`. Adding a tool to `tools` mid-session resets the whole cache. So the `tools` array is constant, with three elements:
 
 - `bash(command)`
-- `load_skill(name)` — возвращает `SKILL.md` и схемы тулов **как результат тула**, то есть в хвост истории
-- `call_tool(name, arguments)` — диспетчер; аргументы проверяет харнесс по схеме
+- `load_skill(name)` — returns `SKILL.md` and the tool schemas **as a tool result**, i.e. at the tail of the history
+- `call_tool(name, arguments)` — a dispatcher; the harness validates the arguments against the schema
 
-В системном промпте остаётся каталог: одна отсортированная строка на скилл.
+The system prompt keeps a catalog: one sorted line per skill.
 
-Цена решения: сервер не может ограничить генерацию схемой конкретного тула, поэтому проверка идёт в харнессе, а при ошибке модель получает схему обратно. Второе ограничение: первый вызов скилла стоит одного лишнего шага.
+Cost of the decision: the server cannot constrain generation to a specific tool's schema, so validation happens in the harness, and on an error the model gets the schema back. Second limitation: the first call of a skill costs one extra step.
 
-Мелкие исправления без участия модели: `"5"` → `5`, `arguments` строкой вместо объекта, вызов `log_search` напрямую вместо `call_tool`.
+Small fixes without involving the model: `"5"` → `5`, `arguments` as a string instead of an object, calling `log_search` directly instead of through `call_tool`.
 
 ## Compaction
 
-1. **На входе.** Вывод тула обрезается до того, как попал в историю; полный лежит в файле. Кэш не страдает, потому что старые сообщения не меняются.
-2. **Между compaction** — ничего. Никакой чистки старых результатов на каждом шаге: она сдвигает префикс и сбрасывает кэш каждый раз.
-3. **При пороге (~75% окна)** — один крупный проход до ~35–40%. Между порогом и целью большой зазор, поэтому сброс кэша редкий.
+1. **On input.** Tool output is truncated before it enters the history; the full output is kept in a file. The cache does not suffer because old messages do not change.
+2. **Between compactions** — nothing. No cleaning of old results on every step: it shifts the prefix and resets the cache every time.
+3. **At the threshold (~75% of the window)** — one large pass down to ~35–40%. There is a wide gap between the threshold and the target, so cache resets are rare.
 
-Проход:
+The pass:
 
-- Полная история сохраняется в файл. Путь к нему кладётся в сводку: потерянную деталь можно найти через `grep`.
-- Запрос на сводку — это **та же история плюс одно сообщение в конце**, с теми же `tools` и `tool_choice`. Он сам попадает в кэш.
-- Новая история: `system` (без изменений) + задача с дописанной в конец сводкой + последние шаги дословно (~20% окна).
-- Сводка в том же сообщении, что и задача, а не отдельным `user`: часть шаблонов чата требует чередования ролей, а префикс сохраняется до конца текста задачи.
-- Скиллы, которыми пользовались недавно, возвращаются дословно в пределах бюджета, остальные перечислены по именам.
-- Сводка не получилась (пусто, вызов тула, ошибка) — детерминированная выжимка: команды, коды выхода, первые строки результатов.
+- The full history is saved to a file. Its path goes into the summary: a lost detail can be found with `grep`.
+- The summary request is **the same history plus one message at the end**, with the same `tools` and `tool_choice`. It hits the cache itself.
+- New history: `system` (unchanged) + the task with the summary appended to its end + the latest steps verbatim (~20% of the window).
+- The summary goes into the same message as the task, not a separate `user` message: some chat templates require alternating roles, and the prefix is preserved up to the end of the task text.
+- Skills used recently are restored verbatim within a budget; the others are listed by name.
+- If the summary fails (empty, a tool call, an error) — a deterministic digest: commands, exit codes, first lines of results.
+- The result is guaranteed to be below the target (older tail steps, then verbatim skills, then the end of the summary are dropped), otherwise the next step would compact again.
 
-Размер контекста считается по `usage.prompt_tokens` последнего ответа плюс оценка новых сообщений. Токенизатор модели не нужен.
+Context size is computed from `usage.prompt_tokens` of the last reply plus an estimate of new messages. No model tokenizer is needed.
 
-## Вопрос 1: как не инвалидировать prompt cache
+## Question 1: how not to invalidate the prompt cache
 
-Кэш работает по точному совпадению префикса. Отсюда правила: неизменные `tools` и `system`; история только дописывается; новые схемы приходят в хвост; compaction редкий и крупный. Полностью без сброса compaction невозможен: переписанная часть считается заново. Задача в том, чтобы платить за это раз в десятки шагов, сохранив начало.
+The cache works by exact prefix match. Hence the rules: constant `tools` and `system`; the history is append-only; new schemas arrive at the tail; compaction is rare and large. Compaction cannot be completely free of resets: the rewritten part is computed again. The goal is to pay for it once every few dozen steps while keeping the beginning.
 
-Неочевидные источники сброса:
+Non-obvious sources of resets:
 
-- нестабильный порядок ключей или скиллов, время в системном промпте;
-- смена `tool_choice` или `tools` на время запроса сводки;
-- шаблоны чата, которые убирают reasoning из прошлых ходов: префикс меняется без участия харнесса;
-- вытеснение кэша на сервере по LRU, если между шагами прошло много времени.
+- unstable ordering of keys or skills, a timestamp in the system prompt;
+- changing `tool_choice` or `tools` for the summary request;
+- chat templates that strip reasoning from past turns: the prefix changes without the harness doing anything;
+- server-side LRU eviction of the cache if a lot of time passes between steps.
 
-Проверка: тест, что каждый запрос начинается с предыдущего байт в байт (кроме шага compaction), и `cached_tokens` из `usage`, если сервер его отдаёт.
+Check: a test that each request starts with the previous one byte for byte (except at a compaction step), and `cached_tokens` from `usage` if the server reports it.
 
-Источники: [prompt caching у Anthropic](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching) (иерархия `tools → system → messages`, отложенные тулы дописываются в историю), [prefix caching в vLLM](https://docs.vllm.ai/en/stable/design/prefix_caching/) (кэш по блокам, хэш зависит от всего префикса), [tool calling в vLLM](https://docs.vllm.ai/en/latest/features/tool_calling/).
+Sources: [prompt caching at Anthropic](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching) (the `tools → system → messages` hierarchy, deferred tools are appended to the history), [prefix caching in vLLM](https://docs.vllm.ai/en/stable/design/prefix_caching/) (block-level cache, the hash depends on the whole prefix), [tool calling in vLLM](https://docs.vllm.ai/en/latest/features/tool_calling/).
 
-## Вопрос 2: какие ошибки отдавать модели
+## Question 2: which errors to give to the model
 
-Критерий: **может ли модель исправить ситуацию, выбрав другое следующее действие?** Да — отдать ей. Нет — обработать в харнессе.
+The criterion: **can the model fix the situation by choosing a different next action?** Yes — give it to the model. No — handle it in the harness.
 
-| Модели | Харнессу |
+| To the model | To the harness |
 | --- | --- |
-| Ненулевой код выхода, stderr | 429, 5xx, сеть: ретрай с backoff |
-| Неизвестный тул (с похожими именами) | 401/403: сразу остановиться |
-| Аргументы не по схеме (вместе со схемой) | Переполнение окна: compaction и один повтор |
-| Невалидный JSON | Обрезка вывода, битая кодировка, бинарные данные |
-| Таймаут команды (с частичным выводом) | Приведение типов, если оно однозначно |
-| Вызов обрезан по `max_tokens`: «ничего не исполнено, разбей» | Зацикливание: сначала подсказка, потом остановка |
-| Файл или скилл не найден | Лимиты шагов и токенов, секреты, исключение внутри самого харнесса |
+| Non-zero exit code, stderr | 429, 5xx, network: retry with backoff |
+| Unknown tool (with similar names) | 401/403: stop immediately |
+| Arguments not matching the schema (with the schema) | Window overflow: compaction and one retry |
+| Invalid JSON | Output truncation, broken encoding, binary data |
+| Command timeout (with partial output) | Type coercion when it is unambiguous |
+| Call truncated by `max_tokens`: "nothing executed, split it" | Looping: first a hint, then a stop |
+| File or skill not found | Step and token limits, secrets, an exception inside the harness itself |
 
-Пограничный случай — таймаут тула с побочным эффектом. Исход неизвестен, поэтому харнесс не повторяет вызов, а сообщает модели: «статус неизвестен, проверь состояние перед повтором».
+The borderline case is a timeout of a tool with a side effect. The outcome is unknown, so the harness does not repeat the call but tells the model: "status unknown, check the state before retrying".
 
-Ошибка для модели содержит три вещи: что случилось, исполнилось ли действие, что сделать дальше. Трейсбеки харнесса идут в лог.
+An error for the model contains three things: what happened, whether the action was executed, what to do next. Harness tracebacks go to the log.
 
-## Бенчмарк
+## Benchmark
 
-Задача: 14 инцидентов по очереди. Следующий выдаётся только после закрытия предыдущего, поэтому решить всё одним скриптом нельзя. В каждом: взять инцидент → найти в логе первый код ошибки → по runbook поправить конфиг → закрыть и получить квитанцию. В финале нужны все квитанции и фраза из runbook, прочитанного на первом шаге. Это проверяет, что compaction не теряет ранние факты. Успех определяет скрипт, не модель.
+The task: 14 incidents in a row. The next one is handed out only after the previous one is closed, so the whole thing cannot be solved with a single script. For each: take the incident → find the first error code in the log → fix the config according to the runbook → close it and get a receipt. The final answer needs all receipts and a phrase from the runbook read at the first step. This checks that compaction does not lose early facts. Success is decided by a script, not by the model.
 
-| Вариант | Тулы | Контекст |
+| Variant | Tools | Context |
 | --- | --- | --- |
-| `original` | все сразу | без compaction, исходный код |
-| `lazy` | по требованию | без compaction |
-| `compact` | все сразу | compaction |
-| `full` | по требованию | compaction |
-| `sliding` | по требованию | скользящее окно: контрпример, ломает кэш на каждом шаге |
+| `original` | all at once | no compaction, original code |
+| `lazy` | on demand | no compaction |
+| `compact` | all at once | compaction |
+| `full` | on demand | compaction |
+| `sliding` | on demand | sliding window: a counter-example that breaks the cache on every step |
 
-Окно одинаковое для всех (например, 32k). Метрики: успех, шаги, токены запроса, доля из кэша, токены без кэша, токены ответа, максимум контекста.
+The window is the same for all (32k). Metrics: success, steps, request tokens, share from cache, uncached tokens, reply tokens, maximum context.
 
-Mock-модель решает по содержимому контекста и проверяет только механику харнесса. **Качество сводки и реальную успешность показывает только прогон на настоящей модели**, минимум 3 раза на вариант.
+The mock model decides from the content of the context and checks only the mechanics of the harness. **Summary quality and real success rates are shown only by a run on a real model**, at least 3 runs per variant.
 
-Ожидаемый честный вывод: при работающем кэше ленивая загрузка экономит в основном место в окне и кэшированные токены, а не полную цену каждого шага.
+The expected honest conclusion: with a working cache, lazy loading saves mostly window space and cached tokens, not the full price of each step.
