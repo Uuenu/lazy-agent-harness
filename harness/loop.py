@@ -72,6 +72,7 @@ class _Call:
     args: dict
     args_json: str
     parse_error: str = ""
+    missing_name: bool = False
 
 
 class Agent:
@@ -262,6 +263,9 @@ class Agent:
                 err = f"{type(e).__name__}: {e}"
         if not err and not isinstance(args, dict):
             err = f"arguments must be a JSON object, got {type(args).__name__}"
+        if not name.strip():
+            # an empty name is rejected by some servers (HTTP 400) for the whole history: store a placeholder
+            return _Call(cid, "unnamed_tool", {}, "{}", "", missing_name=True)
         if err:
             return _Call(cid, name, {}, "{}", err)
         return _Call(cid, name, args, json.dumps(args, ensure_ascii=False))
@@ -290,6 +294,9 @@ class Agent:
 
     # ---------- dispatch ----------
     def _dispatch(self, c: _Call) -> ToolOutcome:
+        if c.missing_name:
+            return ToolOutcome("Error: the tool call had no function name. Nothing was executed. "
+                               "Call one of the available tools by name.", ok=False, executed="no")
         if c.parse_error:
             return ToolOutcome(f"Error: the arguments of '{c.name}' are not valid JSON ({c.parse_error}). "
                                "Nothing was executed. Resend the call with a JSON object.", ok=False, executed="no")

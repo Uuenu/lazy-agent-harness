@@ -186,3 +186,11 @@ def test_eager_mode_tools(tmp_path):
     names = [t["function"]["name"] for t in llm.payloads[0]["tools"]]
     assert names == ["bash", "add", "apply", "boom"]
     assert agent.messages[3]["content"] == "2"
+
+
+def test_tool_call_without_name_does_not_poison_history(tmp_path):
+    agent, _ = make_agent(tmp_path, [resp(None, [call("", None, "x", raw='{"command": "ls"}')]), resp("ok")])
+    res = agent.run("t")
+    assert res.status == "done"
+    assert agent.messages[2]["tool_calls"][0]["function"]["name"] == "unnamed_tool"
+    assert "no function name" in agent.messages[3]["content"]
