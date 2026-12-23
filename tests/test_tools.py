@@ -61,3 +61,14 @@ def test_schema_errors_are_reported():
     assert "'n' must be integer" in text and "'mode' must be one of" in text and "unknown argument 'zzz'" in text
     _, errs = validate_args({}, SCHEMA)
     assert "missing required argument 'n'" in errs[0]
+
+
+def test_endless_output_is_captured_with_a_memory_cap(tmp_path):
+    res = run_bash("yes", cwd=tmp_path, timeout=2, capture_head=10_000, capture_tail=5_000)
+    assert res.executed == "unknown" and "bytes not captured" in res.content
+    assert len(res.content) < 20_000
+
+
+def test_small_output_is_exact(tmp_path):
+    res = run_bash("printf 'a%.0s' $(seq 1 100); echo; echo err >&2", cwd=tmp_path, capture_head=50, capture_tail=60)
+    assert res.content == "Exit code: 0\n" + "a" * 100 + "\n\nSTDERR:\nerr\n"

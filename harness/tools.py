@@ -10,6 +10,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,25 +60,61 @@ def limit_output(text: str, limit: int, spill_dir: Path | None, label: str = "ou
     return f"{head}\n\n[... {omitted} chars omitted of {len(text)}.{where}]\n\n{tail}"
 
 
-def run_bash(command: str, *, cwd: Path, timeout: float = 120, env: dict | None = None) -> ToolOutcome:
-    """Run via explicit `bash -c` in a new process group; on timeout kill the whole group."""
+class _CappedReader:
+    """Drains a pipe in a thread, keeping only the first `head` and last `tail` bytes:
+    `yes` or `cat /dev/urandom` must not eat the harness's memory before the timeout."""
+
+    def __init__(self, pipe, head: int, tail: int):
+        self.head, self.tail_cap = bytearray(), tail
+        self.tail, self.total, self.head_cap = bytearray(), 0, head
+        self.t = threading.Thread(target=self._run, args=(pipe,), daemon=True)
+        self.t.start()
+
+    def _run(self, pipe):
+        for chunk in iter(lambda: pipe.read(65536), b""):
+            self.total += len(chunk)
+            room = self.head_cap - len(self.head)
+            if room > 0:
+                self.head += chunk[:room]
+                chunk = chunk[room:]
+            if chunk:
+                self.tail = (self.tail + chunk)[-self.tail_cap:]
+        pipe.close()
+
+    def text(self) -> str:
+        self.t.join(timeout=5)
+        dropped = self.total - len(self.head) - len(self.tail)
+        if dropped <= 0:
+            return decode_output(bytes(self.head + self.tail))
+        return (decode_output(bytes(self.head)) + f"\n[... {dropped} bytes not captured ...]\n"
+                + decode_output(bytes(self.tail)))
+
+
+def run_bash(command: str, *, cwd: Path, timeout: float = 120, env: dict | None = None,
+             capture_head: int = 4_000_000, capture_tail: int = 1_000_000) -> ToolOutcome:
+    """Run via explicit `bash -c` in a new process group; on timeout kill the whole group.
+    Output is captured with a memory cap (head + tail)."""
     proc = subprocess.Popen(["bash", "-c", command], cwd=str(cwd), env=env if env is not None else scrubbed_env(),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             start_new_session=True)
+    out_r = _CappedReader(proc.stdout, capture_head, capture_tail)
+    err_r = _CappedReader(proc.stderr, capture_head // 4, capture_tail // 4)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        out, err = proc.communicate()
-        text = decode_output(out) + (f"\nSTDERR:\n{decode_output(err)}" if err else "")
+        proc.wait()
+        out, err = out_r.text(), err_r.text()
+        text = out + (f"\nSTDERR:\n{err}" if err else "")
         return ToolOutcome(
             f"Command timed out after {timeout:g}s; its process group was killed. "
             f"It may have partially run: check state before re-running.\nPartial output:\n{text}",
             ok=False, executed="unknown")
-    text = decode_output(out) + (f"\nSTDERR:\n{decode_output(err)}" if err else "")
+    out, err = out_r.text(), err_r.text()
+    text = out + (f"\nSTDERR:\n{err}" if err else "")
     return ToolOutcome(f"Exit code: {proc.returncode}\n{text}", ok=proc.returncode == 0)
 
 
