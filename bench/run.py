@@ -154,6 +154,13 @@ def run_original(transport, model: str, key: str, workdir: Path, run_dir: Path, 
     orig.LLM_HEADERS = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
     cwd, out = os.getcwd(), io.StringIO()
     status = "done"
+    # The baseline's bash inherits os.environ (a documented defect). Do not hand it the real
+    # credential or the real HOME: the bug is measured, the user's secrets are not exposed.
+    saved_env = {k: os.environ.get(k) for k in ("LLM_API_KEY", "HOME", "XDG_CONFIG_HOME")}
+    os.environ.pop("LLM_API_KEY", None)
+    os.environ["HOME"] = str(run_dir / "home")
+    os.environ["XDG_CONFIG_HOME"] = str(run_dir / "home" / ".config")
+    (run_dir / "home").mkdir(exist_ok=True)
     try:
         os.chdir(workdir)
         with contextlib.redirect_stdout(out):
@@ -167,6 +174,11 @@ def run_original(transport, model: str, key: str, workdir: Path, run_dir: Path, 
         os.chdir(cwd)
         for k, v in saved.items():
             setattr(orig, k, v)
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     (run_dir / "stdout.txt").write_text(out.getvalue()[-200_000:])
     return status, "", 0
 

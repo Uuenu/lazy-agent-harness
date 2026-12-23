@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from bench.env import IncidentEnv
@@ -64,3 +65,18 @@ def test_log_search_stays_inside_workdir(tmp_path):
     (tmp_path / "w2").mkdir()
     (tmp_path / "w2" / "x.log").write_text("ERROR secret")
     assert "not found" in env.log_search("../w2/x.log", "ERROR")
+
+
+def test_baseline_bash_does_not_see_the_real_key_or_home(tmp_path, monkeypatch):
+    import baseline.agent_original as orig
+    import bench.run as br
+    monkeypatch.setenv("LLM_API_KEY", "sk-real-key-do-not-leak")
+    seen = {}
+
+    def fake_loop(task):        # stands in for the baseline loop; uses the baseline's own run_bash
+        seen["out"] = orig.run_bash('echo "k=$LLM_API_KEY h=$HOME"')
+    monkeypatch.setattr(orig, "agent_loop", fake_loop)
+    one_run("original", "mock", 0, tmp_path, 160)
+    assert "sk-real-key-do-not-leak" not in seen["out"] and "k= " in seen["out"]
+    assert os.path.expanduser("~") not in seen["out"].split("h=")[1]
+    assert os.environ["LLM_API_KEY"] == "sk-real-key-do-not-leak"          # restored afterwards
