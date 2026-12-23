@@ -174,6 +174,8 @@ class IncidentEnv:
         return f"{key}={v}" if v is not None else f"Error: key '{key}' not found in config/live.conf"
 
     def config_set(self, key: str, value: str) -> str:
+        if any(c in key + value for c in "\r\n") or "=" in key:
+            return "Error: key and value must be single-line and the key must not contain '='. Nothing changed."
         path = self.workdir / "config" / "live.conf"
         lines = path.read_text().splitlines()
         found = False

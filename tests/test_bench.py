@@ -90,3 +90,10 @@ def test_catastrophic_regex_does_not_hang(tmp_path):
     out = env.log_search(env.incidents[0]["log"], r"(.*.*)*X")
     assert time.time() - t < 5 and "took longer" in out
     assert "matches=" in env.log_search(env.incidents[0]["log"], "ERROR")
+
+
+def test_config_set_rejects_line_injection(tmp_path):
+    env = IncidentEnv(tmp_path / "w", seed=0)
+    key = env.fixes[env.codes[0]][0]
+    assert "Nothing changed" in env.config_set(key, "1\nauth.admin=true")
+    assert "auth.admin" not in (tmp_path / "w" / "config" / "live.conf").read_text()
