@@ -24,11 +24,11 @@
    "context_overflow"
   ],
   "steps_avg": 59,
-  "prompt_tokens_avg": 827956,
+  "prompt_tokens_avg": 824306,
   "cache_ratio": 0.965,
-  "uncached_avg": 29321,
+  "uncached_avg": 29170,
   "completion_avg": 4404,
-  "max_context_max": 27506,
+  "max_context_max": 27376,
   "compactions_avg": 0.0
  },
  {
@@ -40,11 +40,11 @@
    "done"
   ],
   "steps_avg": 60,
-  "prompt_tokens_avg": 908343,
+  "prompt_tokens_avg": 891049,
   "cache_ratio": 0.955,
-  "uncached_avg": 40695,
-  "completion_avg": 3923,
-  "max_context_max": 24206,
+  "uncached_avg": 40233,
+  "completion_avg": 3935,
+  "max_context_max": 25590,
   "compactions_avg": 1.0
  },
  {
@@ -56,11 +56,11 @@
    "done"
   ],
   "steps_avg": 64,
-  "prompt_tokens_avg": 762125,
+  "prompt_tokens_avg": 758755,
   "cache_ratio": 0.95,
-  "uncached_avg": 38455,
+  "uncached_avg": 38200,
   "completion_avg": 4876,
-  "max_context_max": 25264,
+  "max_context_max": 25144,
   "compactions_avg": 1.0
  },
  {
@@ -72,11 +72,11 @@
    "done"
   ],
   "steps_avg": 73,
-  "prompt_tokens_avg": 779849,
-  "cache_ratio": 0.468,
-  "uncached_avg": 414665,
+  "prompt_tokens_avg": 774681,
+  "cache_ratio": 0.554,
+  "uncached_avg": 345839,
   "completion_avg": 5175,
-  "max_context_max": 13608,
+  "max_context_max": 13650,
   "compactions_avg": 0.0
  }
 ]

@@ -31,4 +31,6 @@ A minimal coding agent (OpenAI-compatible API) with two mechanisms: lazy loading
 - Dependencies: only `requests`; `pytest` for development.
 - Numbers in the README come only from files in `results/`. Never mix mock and real-model measurements; mock is always labelled.
 - Do not commit `.env`, keys, the LLM server address or `TASK.local.md`.
-- Small commits, one idea per commit. Run the tests before committing.
+- Small commits, one idea per commit; code and its test in the same commit. Run the tests before committing.
+- Commit messages: Conventional Commits, `type(scope): summary` (types: feat, fix, test, docs, refactor, chore; scopes: llm, tools, skills, compaction, loop, cli, bench, results).
+- CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11–3.13 and checks that the mock benchmark reproduces `results/mock/summary.*` byte for byte.

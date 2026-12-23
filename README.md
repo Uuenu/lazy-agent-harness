@@ -1,5 +1,7 @@
 # lazy-agent-harness
 
+[![CI](https://github.com/Uuenu/lazy-agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/Uuenu/lazy-agent-harness/actions/workflows/ci.yml)
+
 A minimal coding agent for an OpenAI-compatible API with two mechanisms that do not break the prompt cache:
 
 - **lazy loading of skills and tools** — the `tools` array is always the same three tools (`bash`, `load_skill`, `call_tool`); a skill's schemas arrive as a tool result at the tail of the history;
@@ -9,7 +11,7 @@ Why it is built this way: [`docs/DESIGN.md`](docs/DESIGN.md). The "before" refer
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q                        # 77 tests
+python -m pytest -q                        # 78 tests
 python -m bench.run --mock --runs 3        # benchmark without a model
 python -m bench.run --real                 # needs LLM_BASE_URL, LLM_MODEL, LLM_API_KEY (env or .env)
 LLM_BASE_URL=... LLM_MODEL=... LLM_API_KEY=... python -m harness "task"
@@ -53,10 +55,10 @@ Source: [`results/mock/summary.md`](results/mock/summary.md), 3 runs per variant
 | Variant | Success | Closed | Status | Requests | Prompt tokens | Cache share | Uncached | Completion | Max context | Compactions |
 |---|---|---|---|---|---|---|---|---|---|---|
 | original | 0/3 | 6.0 | crash: HTTPError | 27 | 421,672 | 0.938 | 26,280 | 1,695 | 25,852 | 0 |
-| lazy | 0/3 | 13.0 | context_overflow | 59 | 827,956 | 0.965 | 29,321 | 4,404 | 27,506 | 0 |
-| compact | 3/3 | 14.0 | done | 60 | 908,343 | 0.955 | 40,695 | 3,923 | 24,206 | 1.0 |
-| full | 3/3 | 14.0 | done | 64 | 762,125 | 0.950 | 38,455 | 4,876 | 25,264 | 1.0 |
-| sliding | 0/3 | 14.0 | done | 73 | 779,849 | 0.468 | 414,665 | 5,175 | 13,608 | 0 |
+| lazy | 0/3 | 13.0 | context_overflow | 59 | 824,306 | 0.965 | 29,170 | 4,404 | 27,376 | 0 |
+| compact | 3/3 | 14.0 | done | 60 | 891,049 | 0.955 | 40,233 | 3,935 | 25,590 | 1.0 |
+| full | 3/3 | 14.0 | done | 64 | 758,755 | 0.950 | 38,200 | 4,876 | 25,144 | 1.0 |
+| sliding | 0/3 | 14.0 | done | 73 | 774,681 | 0.554 | 345,839 | 5,175 | 13,650 | 0 |
 
 Averages over runs; "max context" is over successful requests (the original crashed on a request that no longer fit).
 
@@ -64,9 +66,9 @@ On mock:
 
 - **original** crashes on the 6th incident: tool output is unbounded, the window overflows, and the loop does not handle `HTTPError` 400.
 - **lazy** without compaction gets to 13 of 14 and still overflows: truncating output moves the limit but does not remove it.
-- **full vs compact**: lazy loading gives −16% prompt tokens (762,125 vs 908,343) but only −6% uncached tokens (38,455 vs 40,695). The savings are mostly window space and cached tokens, not the full price of a step — the conclusion DESIGN.md predicted.
-- **sliding** is the counter-example: the cache resets on every step, so it has 10.8× the uncached tokens of `full` (414,665 vs 38,455), and the runbook phrase falls out of the window — 0/3, although all 14 incidents were closed.
-- One compaction per run: messages go from ~24–25k down to ~7.5–7.9k tokens (excluding `tools` schemas); the phrase and receipts survive it through the summary, and the full history is in a file whose path is in the summary.
+- **full vs compact**: lazy loading gives −15% prompt tokens (758,755 vs 891,049) but only −5% uncached tokens (38,200 vs 40,233). The savings are mostly window space and cached tokens, not the full price of a step — the conclusion DESIGN.md predicted.
+- **sliding** is the counter-example: the cache resets on every step, so it has 9× the uncached tokens of `full` (345,839 vs 38,200), and the runbook phrase falls out of the window — 0/3, although all 14 incidents were closed.
+- One compaction per run: messages go from ~25k down to ~7.5–7.6k tokens (excluding `tools` schemas); the phrase and receipts survive it through the summary, and the full history is in a file whose path is in the summary.
 
 ### Real model
 
@@ -87,7 +89,25 @@ What this shows — and what it does not:
 - **The real model did not stress the context.** Haiku searches logs economically (a narrow pattern instead of dumping all `ERROR` lines), so the largest context was ~21k tokens, below the 24k compaction threshold. No compaction ran, and the sliding window never actually slid (the whole history stayed under its 12.8k budget). That is why every variant, the original included, succeeded 3/3. Compaction is exercised by the mock and by the tests, not by this run.
 - **Lazy loading still pays per request**: `full` sends 11% fewer prompt tokens than `compact` (825,909 vs 932,755) and `lazy` 9% fewer than `original`; per request that is ~2,400 tokens — the size of the unused tool schemas. Without a cache every one of those tokens is billed at full price.
 - **It costs extra steps**: on-demand variants make ~73–74 requests against 68 for `compact`, the `load_skill` calls predicted in DESIGN.md.
-- To exercise compaction on a real model, the task needs larger tool outputs or a smaller window; that is the next step, not a result.
+- To exercise compaction on a real model the window has to be smaller — see the 16k run below.
+
+### Real model, 16k window: compaction on a real model
+
+The 32k run above never reached the compaction threshold, so the same benchmark was run with `--window 16000` (same model, seeds and code, 3 runs per variant). Source: [`results/real-w16000/summary.md`](results/real-w16000/summary.md), [`results/real-w16000/runs.jsonl`](results/real-w16000/runs.jsonl).
+
+| Variant | Success | Closed | Status | Receipts in report | Phrase in report | Requests | Prompt tokens | Compactions |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/3 | 11.0 | crash: HTTPError | — | — | 57 | 672,809 | 0 |
+| lazy | 0/3 | 13.3 | context_overflow | — | — | 70 | 785,620 | 0 |
+| compact | **3/3** | 14.0 | done | 14/14 in every run | yes ×3 | 72 | 718,801 | 2.0 |
+| full | **3/3** | 14.0 | done | 14/14 in every run | yes ×3 | 75 | 646,904 | 1.7 |
+| sliding | 0/3 | 14.0 | done | 9, 10, 7 of 14 | no ×3 | 78 | 703,648 | 0 |
+
+- **Without compaction a long task hits the window**: the original crashes on the 11th incident, `lazy` stops cleanly with `context_overflow` on the 13th–14th.
+- **Compaction works with real summaries**: `compact` and `full` finish 6/6 with 1–2 compactions each, and Haiku's summaries keep every receipt and the phrase shown once at the very start.
+- **The sliding window loses early facts**, exactly as on mock: all 14 incidents closed, but the phrase and 4–7 receipts fell out of the window in every run.
+- **Lazy loading** again sends fewer prompt tokens: `full` 10% fewer than `compact` (646,904 vs 718,801).
+- The window is emulated in chars/4 units (`Meter`); Claude's tokenizer counts this content ~1.45× higher, so in real tokens the limit is ~16–17k. Cache columns are omitted for the same reason as above.
 
 ## Question 1: how not to invalidate the prompt cache
 
@@ -128,6 +148,6 @@ Benchmark: the agent's working directory is outside the repository, and the rece
 
 ## Limitations
 
-- Real-model numbers are one model (Haiku 5.5) on one task, 3 runs per variant; prompt caching could not be measured through the compatibility layer.
+- Real-model numbers are one model (Haiku 5.5) on one task, 3 runs per variant, at two window sizes; prompt caching could not be measured through the compatibility layer.
 - Token counts for compaction are estimated as chars/4 on top of the last `usage.prompt_tokens`; it is a threshold check, not an exact count.
 - The original runs in the benchmark without code changes: only `requests` (replaced by the meter), the tool list, the system prompt (skill descriptions appended), the tool dispatcher and its environment are configured. It is also given a request timeout so the benchmark cannot hang.

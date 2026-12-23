@@ -101,3 +101,11 @@ def test_llm_key_visible_from_bash(monkeypatch):
 
 def test_runs_sh_not_bash():
     assert "/bin/sh" in orig.run_bash("echo $0")
+
+
+def test_baseline_file_is_untouched():
+    """AGENTS.md: the original is the "before" reference point and must not change."""
+    import hashlib
+    from pathlib import Path
+    data = (Path(orig.__file__)).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == "781193f35da448999081d32af813d574f9929590ae4235630fddd767e9966b8d"
