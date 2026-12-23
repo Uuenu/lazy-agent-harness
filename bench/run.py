@@ -12,7 +12,7 @@ import json
 import os
 import shutil
 import sys
-import tempfile
+import secrets
 import time
 from pathlib import Path
 
@@ -97,8 +97,8 @@ class Meter:
 
 # ---------- runners ----------
 def run_harness(variant: str, transport, model: str, key: str, workdir: Path, run_dir: Path, env: IncidentEnv,
-                max_steps: int) -> tuple[str, str, int]:
-    cfg = AgentConfig(window=WINDOW, max_steps=max_steps, **VARIANTS[variant])
+                max_steps: int, window: int = WINDOW) -> tuple[str, str, int]:
+    cfg = AgentConfig(window=window, max_steps=max_steps, **VARIANTS[variant])
     llm = LLMClient("http://bench/v1" if model == "mock" else os.environ["LLM_BASE_URL"], key, model,
                     transport=transport, sleep=(lambda s: None) if model == "mock" else time.sleep)
     agent = Agent(llm, SkillSet.from_dir(ROOT / "skills"), cfg, workdir=workdir, run_dir=run_dir, ctx=env,
@@ -183,19 +183,23 @@ def run_original(transport, model: str, key: str, workdir: Path, run_dir: Path, 
     return status, "", 0
 
 
-def one_run(variant: str, mode: str, i: int, out_dir: Path, max_steps: int) -> dict:
+def one_run(variant: str, mode: str, i: int, out_dir: Path, max_steps: int, window: int = WINDOW) -> dict:
     # The agent works outside the repository (its bash must not reach bench/ and the scoring code);
     # logs are copied into results/ afterwards.
     keep_dir = out_dir / "runs" / f"{variant}-{i}"
     shutil.rmtree(keep_dir, ignore_errors=True)
-    run_dir = Path(tempfile.mkdtemp(prefix=f"bench-{variant}-{i}-"))
+    # Fixed-length path (identical on macOS and Linux): the path appears in the context, so mock
+    # token counts stay reproducible byte for byte across machines.
+    run_dir = Path("/tmp") / "lah-bench" / secrets.token_hex(4) / f"{variant}-{i}"
+    shutil.rmtree(run_dir, ignore_errors=True)
+    run_dir.mkdir(parents=True)
     workdir = run_dir / "work"
     workdir.mkdir(parents=True)
     env = IncidentEnv(workdir, seed=i)
     if mode == "mock":
-        meter, model, key = Meter(MockServer(WINDOW)), "mock", ""
+        meter, model, key = Meter(MockServer(window)), "mock", ""
     else:
-        meter = Meter(requests_transport, window=WINDOW)
+        meter = Meter(requests_transport, window=window)
         model, key = os.environ["LLM_MODEL"], os.environ.get("LLM_API_KEY", "")
     t0 = time.time()
     if variant == "original":
@@ -203,13 +207,13 @@ def one_run(variant: str, mode: str, i: int, out_dir: Path, max_steps: int) -> d
         if status == "done" and meter.last_message:
             final = meter.last_message.get("content") or ""
     else:
-        status, final, compactions = run_harness(variant, meter, model, key, workdir, run_dir, env, max_steps)
+        status, final, compactions = run_harness(variant, meter, model, key, workdir, run_dir, env, max_steps, window)
     score = env.score(final)
-    row = {"variant": variant, "mode": mode, "run": i, "status": status, **score, "compactions": compactions,
+    row = {"variant": variant, "mode": mode, "run": i, "window": window, "status": status, **score, "compactions": compactions,
            **meter.summary(), "wall_s": round(time.time() - t0, 1), "model": model}
     (run_dir / "meter.jsonl").write_text("\n".join(json.dumps(r) for r in meter.rows) + "\n")
     shutil.copytree(run_dir, keep_dir, ignore=shutil.ignore_patterns("work"))
-    shutil.rmtree(run_dir, ignore_errors=True)
+    shutil.rmtree(run_dir.parent, ignore_errors=True)
     return row
 
 
@@ -233,11 +237,11 @@ def aggregate(rows: list[dict]) -> list[dict]:
     return out
 
 
-def to_markdown(agg: list[dict], mode: str) -> str:
+def to_markdown(agg: list[dict], mode: str, window: int = WINDOW) -> str:
     label = "MOCK model (mechanics only, not real success)" if mode == "mock" else "REAL model"
     cols = ["variant", "runs", "success", "closed_avg", "statuses", "steps_avg", "prompt_tokens_avg", "cache_ratio",
             "uncached_avg", "completion_avg", "max_context_max", "compactions_avg"]
-    lines = [f"Results: {label}, window {WINDOW} tokens", "",
+    lines = [f"Results: {label}, window {window} tokens", "",
              "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for a in agg:
         lines.append("| " + " | ".join(", ".join(a[c]) if isinstance(a[c], list) else ("—" if a[c] is None else str(a[c]))
@@ -253,6 +257,7 @@ def main(argv=None) -> int:
     ap.add_argument("--runs", type=int, default=None, help="runs per variant (default: 1 mock, 3 real)")
     ap.add_argument("--variants", default=",".join(VARIANTS))
     ap.add_argument("--max-steps", type=int, default=MAX_STEPS)
+    ap.add_argument("--window", type=int, default=WINDOW, help=f"context window in tokens (default {WINDOW})")
     a = ap.parse_args(argv)
     mode = "mock" if a.mock else "real"
     if mode == "real":
@@ -261,14 +266,14 @@ def main(argv=None) -> int:
             print("set LLM_BASE_URL, LLM_MODEL (and LLM_API_KEY) in the environment or .env", file=sys.stderr)
             return 2
     runs = a.runs or (1 if mode == "mock" else 3)
-    out_dir = ROOT / "results" / mode
+    out_dir = ROOT / "results" / (mode if a.window == WINDOW else f"{mode}-w{a.window}")
     out_dir.mkdir(parents=True, exist_ok=True)
     if mode == "mock" and (out_dir / "runs.jsonl").exists():
         (out_dir / "runs.jsonl").unlink()     # mock is deterministic: keep only the latest
     rows = []
     for v in a.variants.split(","):
         for i in range(runs):
-            row = one_run(v, mode, i, out_dir, a.max_steps)
+            row = one_run(v, mode, i, out_dir, a.max_steps, a.window)
             rows.append(row)
             print(json.dumps(row), flush=True)
     with (out_dir / "runs.jsonl").open("a") as f:
@@ -277,8 +282,8 @@ def main(argv=None) -> int:
     all_rows = [json.loads(l) for l in (out_dir / "runs.jsonl").read_text().splitlines() if l.strip()]
     agg = aggregate(all_rows)
     (out_dir / "summary.json").write_text(json.dumps(agg, indent=1) + "\n")
-    (out_dir / "summary.md").write_text(to_markdown(agg, mode))
-    print(to_markdown(agg, mode))
+    (out_dir / "summary.md").write_text(to_markdown(agg, mode, a.window))
+    print(to_markdown(agg, mode, a.window))
     return 0
 
 
