@@ -67,7 +67,8 @@ def limit_output(text: str, limit: int, spill_dir: Path | None, label: str = "ou
     if spill_dir is not None:
         spill_dir.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:10]
-        path = spill_dir / f"{label}-{digest}.txt"
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", label)[:40] or "out"   # label may come from the model
+        path = spill_dir / f"{safe}-{digest}.txt"
         path.write_text(text, encoding="utf-8")
         where = f" Full output: {path} (use grep/sed on it)."
     omitted = len(text) - len(head) - len(tail)

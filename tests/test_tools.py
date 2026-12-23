@@ -86,3 +86,9 @@ def test_home_points_to_an_empty_directory(tmp_path):
     out = run_bash('echo "home=$HOME cfg=$XDG_CONFIG_HOME"; ls -A ~', cwd=tmp_path, env=env).content
     assert f"home={tmp_path / 'h'} cfg={tmp_path / 'h' / '.config'}" in out
     assert out.strip().endswith(f"cfg={tmp_path / 'h' / '.config'}")       # ~ is empty
+
+
+def test_spill_file_name_cannot_escape_the_directory(tmp_path):
+    text = limit_output("x" * 10_000, 1000, tmp_path / "spill", label="../../evil")
+    files = list((tmp_path / "spill").iterdir())
+    assert len(files) == 1 and files[0].parent == tmp_path / "spill" and ".." not in files[0].name
