@@ -72,3 +72,17 @@ def test_endless_output_is_captured_with_a_memory_cap(tmp_path):
 def test_small_output_is_exact(tmp_path):
     res = run_bash("printf 'a%.0s' $(seq 1 100); echo; echo err >&2", cwd=tmp_path, capture_head=50, capture_tail=60)
     assert res.content == "Exit code: 0\n" + "a" * 100 + "\n\nSTDERR:\nerr\n"
+
+
+def test_env_is_an_allowlist(tmp_path):
+    env = scrubbed_env({"PATH": "/bin", "LANG": "C", "DATABASE_URL": "postgres://u:pw@h/db",
+                        "AWS_SESSION_TOKEN": "x", "HOME": "/Users/someone"}, home=tmp_path / "h")
+    assert "DATABASE_URL" not in env and "AWS_SESSION_TOKEN" not in env
+    assert env["HOME"] == str(tmp_path / "h") and env["PATH"] == "/bin"
+
+
+def test_home_points_to_an_empty_directory(tmp_path):
+    env = scrubbed_env(home=tmp_path / "h")
+    out = run_bash('echo "home=$HOME cfg=$XDG_CONFIG_HOME"; ls -A ~', cwd=tmp_path, env=env).content
+    assert f"home={tmp_path / 'h'} cfg={tmp_path / 'h' / '.config'}" in out
+    assert out.strip().endswith(f"cfg={tmp_path / 'h' / '.config'}")       # ~ is empty

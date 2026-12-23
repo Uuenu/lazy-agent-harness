@@ -90,7 +90,7 @@ class Agent:
         self.messages: list[dict] = []
         self.task = ""
         self.recent_skills: list[str] = []      # most recent first
-        self.child_env = scrubbed_env()
+        self.child_env = scrubbed_env(home=self.run_dir / "home")   # no ~/.config, ~/.ssh, gh, ant creds
         self._last_sigs: list[str] = []
         self._usage_f = (self.run_dir / "usage.jsonl").open("a", encoding="utf-8")
         self._events_f = (self.run_dir / "events.jsonl").open("a", encoding="utf-8")

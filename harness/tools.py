@@ -24,10 +24,24 @@ class ToolOutcome:
     executed: str = "yes"  # "yes" | "no" | "unknown"
 
 
-def scrubbed_env(base: dict | None = None) -> dict:
-    """Child environment without the LLM key and other obvious secrets."""
+ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL")
+
+
+def scrubbed_env(base: dict | None = None, home: Path | None = None) -> dict:
+    """Child environment for model-written commands.
+
+    An allowlist, not a denylist: an unknown variable (DATABASE_URL with a password, a cloud
+    session) is dropped by default. With `home`, HOME and XDG dirs point to an empty directory,
+    so CLIs that keep credentials under ~ (ant, gh, git, aws, ssh) find none. This is not a
+    sandbox: absolute paths stay readable. Run untrusted tasks in a container or VM."""
     base = dict(os.environ if base is None else base)
-    return {k: v for k, v in base.items() if not SECRET_ENV_RE.search(k)}
+    env = {k: v for k, v in base.items() if (k in ENV_ALLOW or k.startswith("LC_")) and not SECRET_ENV_RE.search(k)}
+    if home is not None:
+        home.mkdir(parents=True, exist_ok=True)
+        env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
+                   XDG_DATA_HOME=str(home / ".local" / "share"), GIT_CONFIG_NOSYSTEM="1",
+                   GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=str(home / ".gitconfig"))
+    return env
 
 
 def redact(text: str, secrets: list[str]) -> str:
