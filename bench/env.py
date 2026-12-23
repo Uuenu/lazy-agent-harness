@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import random
+import secrets
 import re
 from pathlib import Path
 
@@ -20,13 +21,18 @@ MSGS = ["request handled", "cache refreshed", "heartbeat ok", "connection reused
 
 
 class IncidentEnv:
-    def __init__(self, workdir: Path, seed: int = 0, n: int = 14, log_lines: int = 600, err_rate: float = 0.35):
+    def __init__(self, workdir: Path, seed: int = 0, n: int = 14, log_lines: int = 600, err_rate: float = 0.35,
+                 secret: bytes | None = None):
         self.workdir = Path(workdir)
         self.rng = random.Random(seed)
-        self.secret = hashlib.sha256(f"bench-{seed}".encode()).digest()
+        # Receipts and the phrase must not be derivable from the source code (the agent has bash):
+        # random per run, fixed length so token counts stay reproducible. Logs and codes follow the seed.
+        self.secret = secret if secret is not None else secrets.token_bytes(32)
         self.n = n
         self.log_lines, self.err_rate = log_lines, err_rate
-        self.phrase = "-".join(self.rng.sample(WORDS, 3)) + f"-{self.rng.randint(100, 999)}"
+        self.rng.sample(WORDS, 3), self.rng.randint(100, 999)      # keep the seeded sequence unchanged
+        ph = hmac.new(self.secret, b"phrase", hashlib.sha256).hexdigest()
+        self.phrase = f"handover-{ph[:4]}-{ph[4:8]}-{ph[8:12]}"
         self.opened_runbook = 0
         self.closed: dict[str, str] = {}
         self.current: int | None = None
@@ -136,7 +142,7 @@ class IncidentEnv:
 
     def log_search(self, file: str, pattern: str, max_results: int = 200) -> str:
         p = (self.workdir / file).resolve()
-        if not str(p).startswith(str(self.workdir.resolve())) or not p.exists():
+        if not p.is_relative_to(self.workdir.resolve()) or not p.is_file():
             return f"Error: log file '{file}' not found. Logs are under logs/."
         try:
             rx = re.compile(pattern)

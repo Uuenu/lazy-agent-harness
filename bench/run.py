@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -171,8 +172,11 @@ def run_original(transport, model: str, key: str, workdir: Path, run_dir: Path, 
 
 
 def one_run(variant: str, mode: str, i: int, out_dir: Path, max_steps: int) -> dict:
-    run_dir = out_dir / "runs" / f"{variant}-{i}"
-    shutil.rmtree(run_dir, ignore_errors=True)
+    # The agent works outside the repository (its bash must not reach bench/ and the scoring code);
+    # logs are copied into results/ afterwards.
+    keep_dir = out_dir / "runs" / f"{variant}-{i}"
+    shutil.rmtree(keep_dir, ignore_errors=True)
+    run_dir = Path(tempfile.mkdtemp(prefix=f"bench-{variant}-{i}-"))
     workdir = run_dir / "work"
     workdir.mkdir(parents=True)
     env = IncidentEnv(workdir, seed=i)
@@ -192,6 +196,8 @@ def one_run(variant: str, mode: str, i: int, out_dir: Path, max_steps: int) -> d
     row = {"variant": variant, "mode": mode, "run": i, "status": status, **score, "compactions": compactions,
            **meter.summary(), "wall_s": round(time.time() - t0, 1), "model": model}
     (run_dir / "meter.jsonl").write_text("\n".join(json.dumps(r) for r in meter.rows) + "\n")
+    shutil.copytree(run_dir, keep_dir, ignore=shutil.ignore_patterns("work"))
+    shutil.rmtree(run_dir, ignore_errors=True)
     return row
 
 

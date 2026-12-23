@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from bench.env import IncidentEnv
 from bench.run import one_run
 
@@ -34,3 +36,31 @@ def test_mock_sliding_loses_early_fact_and_cache(tmp_path):
     sl = one_run("sliding", "mock", 0, tmp_path, 160)
     assert not sl["phrase_in_report"]
     assert sl["uncached_prompt_tokens"] > 3 * full["uncached_prompt_tokens"]
+
+
+def test_receipts_and_phrase_are_not_derivable_from_seed(tmp_path):
+    a, b = IncidentEnv(tmp_path / "a", seed=3), IncidentEnv(tmp_path / "b", seed=3)
+    assert a.codes == b.codes                       # same task for every variant
+    assert a.phrase != b.phrase and a.secret != b.secret
+    assert len(a.phrase) == len(b.phrase)
+
+
+def test_agent_workdir_is_outside_the_repository(tmp_path, monkeypatch):
+    seen = {}
+    import bench.run as br
+    orig = br.IncidentEnv
+
+    def spy(workdir, **kw):
+        seen["workdir"] = Path(workdir).resolve()
+        return orig(workdir, **kw)
+    monkeypatch.setattr(br, "IncidentEnv", spy)
+    one_run("full", "mock", 0, tmp_path, 160)
+    assert not seen["workdir"].is_relative_to(br.ROOT) and not seen["workdir"].exists()
+    assert (tmp_path / "runs" / "full-0" / "usage.jsonl").exists()
+
+
+def test_log_search_stays_inside_workdir(tmp_path):
+    env = IncidentEnv(tmp_path / "w", seed=0)
+    (tmp_path / "w2").mkdir()
+    (tmp_path / "w2" / "x.log").write_text("ERROR secret")
+    assert "not found" in env.log_search("../w2/x.log", "ERROR")
