@@ -89,7 +89,25 @@ What this shows — and what it does not:
 - **The real model did not stress the context.** Haiku searches logs economically (a narrow pattern instead of dumping all `ERROR` lines), so the largest context was ~21k tokens, below the 24k compaction threshold. No compaction ran, and the sliding window never actually slid (the whole history stayed under its 12.8k budget). That is why every variant, the original included, succeeded 3/3. Compaction is exercised by the mock and by the tests, not by this run.
 - **Lazy loading still pays per request**: `full` sends 11% fewer prompt tokens than `compact` (825,909 vs 932,755) and `lazy` 9% fewer than `original`; per request that is ~2,400 tokens — the size of the unused tool schemas. Without a cache every one of those tokens is billed at full price.
 - **It costs extra steps**: on-demand variants make ~73–74 requests against 68 for `compact`, the `load_skill` calls predicted in DESIGN.md.
-- To exercise compaction on a real model, the task needs larger tool outputs or a smaller window; that is the next step, not a result.
+- To exercise compaction on a real model the window has to be smaller — see the 16k run below.
+
+### Real model, 16k window: compaction on a real model
+
+The 32k run above never reached the compaction threshold, so the same benchmark was run with `--window 16000` (same model, seeds and code, 3 runs per variant). Source: [`results/real-w16000/summary.md`](results/real-w16000/summary.md), [`results/real-w16000/runs.jsonl`](results/real-w16000/runs.jsonl).
+
+| Variant | Success | Closed | Status | Receipts in report | Phrase in report | Requests | Prompt tokens | Compactions |
+|---|---|---|---|---|---|---|---|---|
+| original | 0/3 | 11.0 | crash: HTTPError | — | — | 57 | 672,809 | 0 |
+| lazy | 0/3 | 13.3 | context_overflow | — | — | 70 | 785,620 | 0 |
+| compact | **3/3** | 14.0 | done | 14/14 in every run | yes ×3 | 72 | 718,801 | 2.0 |
+| full | **3/3** | 14.0 | done | 14/14 in every run | yes ×3 | 75 | 646,904 | 1.7 |
+| sliding | 0/3 | 14.0 | done | 9, 10, 7 of 14 | no ×3 | 78 | 703,648 | 0 |
+
+- **Without compaction a long task hits the window**: the original crashes on the 11th incident, `lazy` stops cleanly with `context_overflow` on the 13th–14th.
+- **Compaction works with real summaries**: `compact` and `full` finish 6/6 with 1–2 compactions each, and Haiku's summaries keep every receipt and the phrase shown once at the very start.
+- **The sliding window loses early facts**, exactly as on mock: all 14 incidents closed, but the phrase and 4–7 receipts fell out of the window in every run.
+- **Lazy loading** again sends fewer prompt tokens: `full` 10% fewer than `compact` (646,904 vs 718,801).
+- The window is emulated in chars/4 units (`Meter`); Claude's tokenizer counts this content ~1.45× higher, so in real tokens the limit is ~16–17k. Cache columns are omitted for the same reason as above.
 
 ## Question 1: how not to invalidate the prompt cache
 
@@ -130,6 +148,6 @@ Benchmark: the agent's working directory is outside the repository, and the rece
 
 ## Limitations
 
-- Real-model numbers are one model (Haiku 5.5) on one task, 3 runs per variant; prompt caching could not be measured through the compatibility layer.
+- Real-model numbers are one model (Haiku 5.5) on one task, 3 runs per variant, at two window sizes; prompt caching could not be measured through the compatibility layer.
 - Token counts for compaction are estimated as chars/4 on top of the last `usage.prompt_tokens`; it is a threshold check, not an exact count.
 - The original runs in the benchmark without code changes: only `requests` (replaced by the meter), the tool list, the system prompt (skill descriptions appended), the tool dispatcher and its environment are configured. It is also given a request timeout so the benchmark cannot hang.
