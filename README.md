@@ -1,106 +1,133 @@
 # lazy-agent-harness
 
-Минимальный кодовый агент для OpenAI-совместимого API. В нём два механизма, и оба не ломают prompt cache:
+A minimal coding agent for an OpenAI-compatible API with two mechanisms that do not break the prompt cache:
 
-- **ленивая подгрузка скиллов и тулов.** Массив `tools` всегда один и тот же: `bash`, `load_skill`, `call_tool`. Схемы скилла приходят результатом тула в хвост истории;
-- **compaction.** Срабатывает редко, но сжимает сильно: от ~75% окна до ~35–40%. Системный промпт и задачу не трогает, пары `tool_calls → tool` не разрывает.
+- **lazy loading of skills and tools** — the `tools` array is always the same three tools (`bash`, `load_skill`, `call_tool`); a skill's schemas arrive as a tool result at the tail of the history;
+- **compaction** — rare and large (from ~75% of the window down to ~35–40%), never touches the system prompt or the task, never splits a `tool_calls → tool` pair.
 
-Почему сделано именно так, разобрано в [`docs/DESIGN.md`](docs/DESIGN.md). Точка отсчёта «до» — нетронутый [`baseline/agent_original.py`](baseline/agent_original.py).
+Why it is built this way: [`docs/DESIGN.md`](docs/DESIGN.md). The "before" reference point is the untouched [`baseline/agent_original.py`](baseline/agent_original.py).
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q                        # 70 тестов
-python -m bench.run --mock --runs 3        # бенчмарк без модели
-python -m bench.run --real                 # нужны LLM_BASE_URL, LLM_MODEL, LLM_API_KEY (env или .env)
-LLM_BASE_URL=... LLM_MODEL=... python -m harness "задача"
+python -m pytest -q                        # 77 tests
+python -m bench.run --mock --runs 3        # benchmark without a model
+python -m bench.run --real                 # needs LLM_BASE_URL, LLM_MODEL, LLM_API_KEY (env or .env)
+LLM_BASE_URL=... LLM_MODEL=... LLM_API_KEY=... python -m harness "task"
 ```
 
-## Структура
+## Layout
 
-| Файл | Что делает |
+| File | What it does |
 | --- | --- |
-| `harness/llm.py` | HTTP: явные таймауты; ретраи 429/5xx/сети с экспоненциальным backoff и jitter (учитывает `Retry-After`); 401/403 и переполнение окна выделены в отдельные исключения |
-| `harness/tools.py` | `bash -c` в своей группе процессов (по таймауту убивается вся группа), env без ключей, обрезка вывода «начало + конец» с сохранением полного вывода в файл, проверка аргументов по схеме с однозначным приведением типов |
-| `harness/skills.py` | каталог `skills/*/SKILL.md`, три постоянных мета-тула, схемы скилла как текст результата |
-| `harness/compaction.py` | оценка размера контекста по `usage` + chars/4, порог, сводка по общему префиксу, хвост, который не режет пары, детерминированный запасной вариант |
-| `harness/loop.py` | цикл: одно `assistant` на ответ, нормализация `arguments`, `finish_reason=length`, пустые ответы, защита от зацикливания, лог `usage.jsonl` |
-| `bench/` | окружение с 14 инцидентами, mock-сервер, раннер пяти вариантов |
+| `harness/llm.py` | HTTP: explicit timeouts; retries on 429/5xx (incl. 529)/network with exponential backoff and jitter (honours `Retry-After`); 401/403 and window overflow are separate exceptions |
+| `harness/tools.py` | `bash -c` in its own process group (the whole group is killed on timeout), allowlisted env with an empty `HOME`, memory-capped capture, head+tail truncation with the full output saved to a file, schema validation with unambiguous type coercion |
+| `harness/skills.py` | catalog of `skills/*/SKILL.md`, three constant meta-tools, skill schemas as result text |
+| `harness/compaction.py` | context size from `usage` + chars/4, threshold, summary over the shared prefix, a tail that never splits pairs, a result guaranteed below the target, deterministic fallback digest |
+| `harness/loop.py` | the loop: one `assistant` per reply, `arguments` normalisation, `finish_reason=length`, empty replies, loop guard, tool timeouts, `usage.jsonl` log |
+| `bench/` | environment with 14 incidents, mock server, runner for five variants |
 
-Инварианты из `AGENTS.md` проверяются тестами в `tests/test_loop.py` и `tests/test_compaction.py`. Каждая строка таблицы «что сломано» из DESIGN.md воспроизведена на исходнике в `tests/test_baseline_bugs.py`.
+The invariants from `AGENTS.md` are covered by `tests/test_loop.py` and `tests/test_compaction.py`. Every row of the "what is broken" table in DESIGN.md is reproduced on the original code in `tests/test_baseline_bugs.py`.
 
-## Бенчмарк
+## Benchmark
 
-Задача: 14 инцидентов. Следующий выдаётся только после закрытия предыдущего. Для каждого нужно найти в логе первый код ошибки, взять исправление из runbook, применить его к конфигу, закрыть инцидент и получить квитанцию. В финальном отчёте должны быть все квитанции и фраза из вступления runbook. Полностью это вступление показывается **один раз**, в самом начале. Успех определяет скрипт (`bench/env.py: score`). Задача рассчитана на то, чтобы не влезть в окно 32k целиком: без обрезки и compaction контекст переполняется примерно на середине.
+The task: 14 incidents. The next one is handed out only after the previous one is closed. For each one: find the first error code in the log, look up the fix in the runbook, apply it to the config, close the incident and get a receipt. The final report needs every receipt and a phrase from the runbook intro, which is shown in full **only once**, at the very start. Success is decided by a script (`bench/env.py: score`). Receipts and the phrase are random per run, and the agent works in a temporary directory outside the repository, so it cannot derive them from the source.
 
-Окно у всех вариантов 32 000 токенов. Переполнением считается `prompt + max_tokens > окно`, как в vLLM. Все запросы всех вариантов, включая исходник, идут через один и тот же счётчик (`bench/run.py: Meter`).
+The window is 32,000 tokens for every variant; overflow means `prompt + max_tokens > window`, as in vLLM. Every request of every variant, the original included, goes through the same metering transport (`bench/run.py: Meter`).
 
-### MOCK-модель: проверка механики, а не реальная успешность
+| Variant | Tools | Context |
+| --- | --- | --- |
+| `original` | all at once | original code, no compaction |
+| `lazy` | on demand | no compaction |
+| `compact` | all at once | compaction |
+| `full` | on demand | compaction |
+| `sliding` | on demand | sliding window (counter-example) |
 
-Mock-модель решает только по содержимому присланного контекста. Mock-сервер считает токены как chars/4 и эмулирует префиксный кэш блоками по 64 токена, по образцу automatic prefix caching в vLLM. Числа ниже показывают, **что делает харнесс**: где теряется факт, где ломается кэш, где переполняется окно. О качестве сводок и успешности на настоящей модели они ничего не говорят.
+"All at once" means `bash` plus 34 skill tool schemas: the 7 the task needs and 27 from 8 unconnected skills (git, kubernetes, metrics, …), as in a real agent.
 
-Источник: [`results/mock/summary.md`](results/mock/summary.md), по 3 прогона на вариант (сиды 0–2).
+### MOCK model: mechanics, not real success
 
-| Вариант | Тулы / контекст | Успех | Закрыто | Статус | Запросов | Токены запроса | Доля кэша | Без кэша | Токены ответа | Макс. контекст | Compaction |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| original | все сразу / исходный код | 0/3 | 6.0 | crash: HTTPError | 27 | 421 672 | 0.938 | 26 280 | 1 695 | 25 852 | 0 |
-| lazy | по требованию / без compaction | 0/3 | 13.0 | context_overflow | 59 | 827 956 | 0.965 | 29 321 | 4 404 | 27 506 | 0 |
-| compact | все сразу / compaction | 3/3 | 14.0 | done | 60 | 908 343 | 0.955 | 40 695 | 3 923 | 24 206 | 1.0 |
-| full | по требованию / compaction | 3/3 | 14.0 | done | 64 | 762 125 | 0.950 | 38 455 | 4 876 | 25 264 | 1.0 |
-| sliding | по требованию / скользящее окно | 0/3 | 14.0 | done | 73 | 779 849 | 0.468 | 414 665 | 5 175 | 13 608 | 0 |
+The mock model decides only from the context it is sent. The mock server counts tokens as chars/4 and emulates a prefix cache with 64-token blocks (like vLLM's automatic prefix caching). The numbers below show **what the harness does** — where a fact gets lost, where the cache breaks, where the window overflows. They say nothing about summary quality or success on a real model. The task is sized so that it does not fit into 32k without truncation and compaction.
 
-Средние по прогонам. «Макс. контекст» — максимум по успешным запросам. Исходник упал на запросе, который в окно уже не влез.
+Source: [`results/mock/summary.md`](results/mock/summary.md), 3 runs per variant (seeds 0–2), reproducible byte for byte.
 
-Что видно (на mock):
+| Variant | Success | Closed | Status | Requests | Prompt tokens | Cache share | Uncached | Completion | Max context | Compactions |
+|---|---|---|---|---|---|---|---|---|---|---|
+| original | 0/3 | 6.0 | crash: HTTPError | 27 | 421,672 | 0.938 | 26,280 | 1,695 | 25,852 | 0 |
+| lazy | 0/3 | 13.0 | context_overflow | 59 | 827,956 | 0.965 | 29,321 | 4,404 | 27,506 | 0 |
+| compact | 3/3 | 14.0 | done | 60 | 908,343 | 0.955 | 40,695 | 3,923 | 24,206 | 1.0 |
+| full | 3/3 | 14.0 | done | 64 | 762,125 | 0.950 | 38,455 | 4,876 | 25,264 | 1.0 |
+| sliding | 0/3 | 14.0 | done | 73 | 779,849 | 0.468 | 414,665 | 5,175 | 13,608 | 0 |
 
-- **original** падает на шестом инциденте. Вывод тула ничем не ограничен, окно переполняется, а `HTTPError` 400 цикл не обрабатывает.
-- **lazy** без compaction доходит до 13 из 14 и всё же переполняет окно. Обрезка вывода отодвигает предел, но не убирает его.
-- **full против compact.** Ленивая загрузка дала −16% токенов запроса (762 125 против 908 343), но только −6% токенов без кэша (38 455 против 40 695). То есть экономия приходится в основном на место в окне и кэшированные токены, а не на полную цену шага. Этот вывод DESIGN.md и предсказывал.
-- **sliding** — контрпример. Кэш сбрасывается на каждом шаге, поэтому токенов без кэша в 10,8 раза больше, чем у `full` (414 665 против 38 455). Фраза из runbook выпадает из окна, и все 3 прогона провалены, хотя закрыты все 14 инцидентов.
-- Один проход compaction на прогон: сообщения сжимаются с ~24–25k до ~7,5–7,9k токенов, без учёта схем `tools` (`results/mock/runs/*/events.jsonl` локально, в git не входят). Фраза и квитанции переживают его через сводку, а полная история лежит в файле, путь к которому указан в сводке.
+Averages over runs; "max context" is over successful requests (the original crashed on a request that no longer fit).
 
-### Реальная модель
+On mock:
 
-Ещё не запускалась: нет доступа к серверу модели (в задании вместо адреса, ключа и модели стоят заглушки). Как появится доступ: `python -m bench.run --real` (по умолчанию 3 прогона на вариант), результаты лягут в `results/real/`. Mock и реальные замеры не смешиваются.
+- **original** crashes on the 6th incident: tool output is unbounded, the window overflows, and the loop does not handle `HTTPError` 400.
+- **lazy** without compaction gets to 13 of 14 and still overflows: truncating output moves the limit but does not remove it.
+- **full vs compact**: lazy loading gives −16% prompt tokens (762,125 vs 908,343) but only −6% uncached tokens (38,455 vs 40,695). The savings are mostly window space and cached tokens, not the full price of a step — the conclusion DESIGN.md predicted.
+- **sliding** is the counter-example: the cache resets on every step, so it has 10.8× the uncached tokens of `full` (414,665 vs 38,455), and the runbook phrase falls out of the window — 0/3, although all 14 incidents were closed.
+- One compaction per run: messages go from ~24–25k down to ~7.5–7.9k tokens (excluding `tools` schemas); the phrase and receipts survive it through the summary, and the full history is in a file whose path is in the summary.
 
-## Вопрос 1. Как не инвалидировать prompt cache
+### Real model
 
-Кэш срабатывает только при точном совпадении префикса, а порядок в промпте такой: `tools → system → messages`. Отсюда правила, и у каждого есть тест:
+Model `claude-haiku-5-5` through Anthropic's OpenAI-compatible endpoint (`https://api.anthropic.com/v1`), 3 runs per variant, same seeds as mock. Source: [`results/real/summary.md`](results/real/summary.md), [`results/real/runs.jsonl`](results/real/runs.jsonl). Code at commit `99c7265` (the later commits are security hardening that does not change the task flow: the model never called `ant`, `gh` or a slow regex).
 
-1. **`tools` и `system` постоянны ни на байт.** Нет дат и случайных id, каталог скиллов отсортирован, сериализация детерминирована. Тест: `test_tools_and_system_are_byte_identical_across_requests`.
-2. **Новые тулы не добавляются в `tools`.** Схемы приходят результатом `load_skill` в хвост истории. Цена — один лишний шаг на первый вызов скилла и проверка аргументов в харнессе, а не на сервере. Тест: `test_skill_schemas_arrive_as_tool_result`.
-3. **История только дописывается.** Каждый запрос начинается с предыдущего. Тесты: `test_each_request_starts_with_previous_one`, а для compaction — `test_compaction_is_rare_and_large`: разрывов префикса ровно столько, сколько было проходов compaction.
-4. **Вывод обрезается на входе, а не потом.** Старые сообщения не переписываются, никакой чистки на каждом шаге.
-5. **Compaction редкий и крупный.** Порог 75%, цель ~35–40%, так что сброс кэша случается раз в десятки шагов. Запрос на сводку — та же история плюс одно сообщение, с теми же `tools` и `tool_choice`, поэтому он сам попадает в кэш (`test_summary_request_shares_the_prefix`). Сводка дописывается в конец сообщения с задачей, и префикс `system + задача` сохраняется.
+| Variant | Success | Closed | Status | Requests | Prompt tokens | Prompt tokens / request | Completion | Max context | Compactions |
+|---|---|---|---|---|---|---|---|---|---|
+| original | 3/3 | 14.0 | done | 73 | 936,912 | 12,834 | 5,589 | 18,391 | 0 |
+| lazy | 3/3 | 14.0 | done | 74 | 855,675 | 11,563 | 7,791 | 19,394 | 0 |
+| compact | 3/3 | 14.0 | done | 68 | 932,755 | 13,717 | 5,849 | 20,954 | 0 |
+| full | 3/3 | 14.0 | done | 73 | 825,909 | 11,314 | 7,439 | 17,166 | 0 |
+| sliding | 3/3 | 14.0 | done | 74 | 811,042 | 10,960 | 7,479 | 17,076 | 0 |
 
-Неочевидные источники сброса: смена `tool_choice` на время сводки, нестабильный порядок ключей, шаблоны чата, которые вырезают reasoning из прошлых ходов, вытеснение кэша на сервере (LRU). Обратный пример в цифрах — вариант `sliding` в таблице выше.
+Cache columns are empty on purpose: Anthropic's OpenAI-compatible layer does not support prompt caching and always returns an empty `usage.prompt_tokens_details`. The 32k window is emulated by the meter (chars/4 of the request), because Claude's real window is 1M; no request hit it.
 
-## Вопрос 2. Какие ошибки отдавать модели
+What this shows — and what it does not:
 
-Критерий такой: **может ли модель исправить ситуацию, выбрав другое следующее действие?** Если да, ошибка уходит модели. Если нет, её обрабатывает харнесс, и в контекст она не попадает (`test_infra_error_stops_without_touching_context`).
+- **The real model did not stress the context.** Haiku searches logs economically (a narrow pattern instead of dumping all `ERROR` lines), so the largest context was ~21k tokens, below the 24k compaction threshold. No compaction ran, and the sliding window never actually slid (the whole history stayed under its 12.8k budget). That is why every variant, the original included, succeeded 3/3. Compaction is exercised by the mock and by the tests, not by this run.
+- **Lazy loading still pays per request**: `full` sends 11% fewer prompt tokens than `compact` (825,909 vs 932,755) and `lazy` 9% fewer than `original`; per request that is ~2,400 tokens — the size of the unused tool schemas. Without a cache every one of those tokens is billed at full price.
+- **It costs extra steps**: on-demand variants make ~73–74 requests against 68 for `compact`, the `load_skill` calls predicted in DESIGN.md.
+- To exercise compaction on a real model, the task needs larger tool outputs or a smaller window; that is the next step, not a result.
 
-- **Модели:** ненулевой код выхода и stderr; неизвестный тул (с похожими именами); аргументы не по схеме (вместе со схемой); невалидный JSON (в историю пишется `{}`); таймаут команды (с частичным выводом); вызов, обрезанный по `max_tokens` («ничего не исполнено, разбей»); файл или скилл не найден.
-- **Харнессу:** 429, 5xx (включая 529 Overloaded) и сеть — ретрай; 401/403 — остановка; переполнение окна — compaction и один повтор; обрезка вывода, бинарные данные; однозначное приведение типов (`"5"` → `5`); зацикливание — сначала подсказка, потом остановка; лимиты; секреты (окружение по белому списку, пустой `HOME`, ключ вырезается из вывода).
+## Question 1: how not to invalidate the prompt cache
 
-Каждое сообщение об ошибке для модели говорит три вещи: что случилось, исполнилось ли действие и что делать дальше. Пограничный случай — тул с побочным эффектом, исход которого неизвестен. Его харнесс не повторяет, а пишет «outcome UNKNOWN, проверь состояние» (`test_side_effect_unknown_outcome_not_retried`).
+The cache only hits on an exact prefix match, and the prompt order is `tools → system → messages`. Hence the rules, each with a test:
 
-## Безопасность
+1. **`tools` and `system` are constant, byte for byte.** No dates or random ids, the skill catalog is sorted, serialization is deterministic (`test_tools_and_system_are_byte_identical_across_requests`).
+2. **New tools are never added to `tools`.** Schemas arrive as the result of `load_skill` at the tail of the history. The cost: one extra step on the first call of a skill, and argument validation in the harness instead of on the server (`test_skill_schemas_arrive_as_tool_result`).
+3. **History is append-only.** Each request starts with the previous one (`test_each_request_starts_with_previous_one`); with compaction, the number of prefix breaks equals the number of compactions (`test_compaction_is_rare_and_large`).
+4. **Output is truncated on input, not later.** Old messages are never rewritten; no per-step cleanup.
+5. **Compaction is rare and large.** Threshold 75%, target ~35–40%, so the cache resets once every few dozen steps; the result is guaranteed to be below the target, so it never fires on consecutive steps (`test_large_summary_does_not_cause_compaction_on_every_step`). The summary request is the same history plus one message with the same `tools` and `tool_choice`, so it hits the cache itself (`test_summary_request_shares_the_prefix`). The summary is appended to the end of the task message, keeping the `system + task` prefix.
 
-Харнесс исполняет команды, которые пишет модель. **Это не песочница**: команда может прочитать любой файл, доступный пользователю, по абсолютному пути и выйти в сеть. Для недоверенных задач запускайте харнесс в контейнере или VM.
+Non-obvious sources of resets: changing `tool_choice` for the summary, unstable key order, chat templates that strip reasoning from past turns, server-side LRU eviction. The counter-example in numbers is the `sliding` variant above.
 
-Что сделано внутри харнесса (у каждого пункта есть тест):
+## Question 2: which errors to give to the model
 
-- окружение команды собирается по списку разрешённых переменных (`PATH`, `LANG`, …), а не по запрещённым: неизвестная переменная вроде `DATABASE_URL` с паролем не передаётся;
-- `HOME` и `XDG_*` указывают на пустую папку прогона: `ant`, `gh`, `git`, `ssh`, `aws` не находят сохранённых учётных данных под `~`;
-- ключ LLM вырезается из любого вывода тулов (`[REDACTED]`);
-- вывод команды читается с потолком памяти, по таймауту убивается вся группа процессов;
-- тулы скиллов работают с таймаутом; регулярное выражение от модели выполняется в отдельном процессе (защита от ReDoS);
-- имена файлов, производные от данных модели, санитизируются;
-- предупреждение, если ключ уходит по незашифрованному HTTP на внешний хост.
+The criterion: **can the model fix the situation by choosing a different next action?** If yes, the error goes to the model. If not, the harness handles it, and it never reaches the context (`test_infra_error_stops_without_touching_context`).
 
-Бенчмарк: рабочая папка агента лежит вне репозитория, секрет квитанций случаен на каждый прогон. Исходник (`baseline`) запускается без реального ключа в окружении и с пустым `HOME`: его дефект («ключ виден из bash») воспроизводится тестом, но настоящие секреты ему не достаются.
+- **To the model:** non-zero exit code and stderr; unknown tool (with similar names); arguments not matching the schema (with the schema); invalid JSON (`{}` is stored in history); command timeout (with partial output); a call truncated by `max_tokens` ("nothing executed, split it"); file or skill not found; a skill tool that did not finish in time.
+- **To the harness:** 429, 5xx (incl. 529 Overloaded) and network — retry; 401/403 — stop; window overflow — compaction and one retry; output truncation, binary data; unambiguous type coercion (`"5"` → `5`); looping — first a hint, then a stop; limits; secrets (allowlisted env, empty `HOME`, the key is redacted from output).
 
-## Ограничения
+Each error message for the model says three things: what happened, whether the action ran, and what to do next. The borderline case is a side-effecting tool with an unknown outcome: the harness does not repeat it but says "outcome UNKNOWN, check the state" (`test_side_effect_unknown_outcome_not_retried`).
 
-- Числа выше получены на mock-модели. Реальная успешность и качество сводок пока не измерены.
-- Токены оцениваются как chars/4. Для compaction это проверка порога, а не точный подсчёт.
-- Исходник в бенчмарке запускается без изменений кода: заменены только `requests` (на счётчик), список тулов, системный промпт (к нему дописаны описания скиллов) и диспетчер тулов. Ещё ему передаётся таймаут запроса, чтобы бенчмарк не мог зависнуть.
+## Security
+
+The harness executes commands written by the model. **It is not a sandbox**: a command can read any file the user can read by absolute path and can reach the network. Run untrusted tasks in a container or VM.
+
+What the harness does enforce (each item has a test):
+
+- the command environment is built from an allowlist (`PATH`, `LANG`, …), not a denylist: an unknown variable such as `DATABASE_URL` with a password is not passed on;
+- `HOME` and `XDG_*` point to an empty per-run directory, so `ant`, `gh`, `git`, `ssh`, `aws` find no stored credentials under `~`;
+- the LLM key is redacted from any tool output (`[REDACTED]`);
+- command output is captured with a memory cap; on timeout the whole process group is killed;
+- skill tools run with a timeout; a model-written regex runs in a separate process (ReDoS protection);
+- file names derived from model data are sanitized;
+- a warning is printed if the key would go over plain HTTP to a remote host.
+
+Benchmark: the agent's working directory is outside the repository, and the receipt secret is random per run. The original code runs without the real key in its environment and with an empty `HOME`: its defect ("the key is visible from bash") is reproduced by a test, but real secrets are never handed to it.
+
+## Limitations
+
+- Real-model numbers are one model (Haiku 5.5) on one task, 3 runs per variant; prompt caching could not be measured through the compatibility layer.
+- Token counts for compaction are estimated as chars/4 on top of the last `usage.prompt_tokens`; it is a threshold check, not an exact count.
+- The original runs in the benchmark without code changes: only `requests` (replaced by the meter), the tool list, the system prompt (skill descriptions appended), the tool dispatcher and its environment are configured. It is also given a request timeout so the benchmark cannot hang.
