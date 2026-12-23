@@ -1,0 +1,10 @@
+[
+  {"name": "incident_next", "description": "Return the currently open incident, or hand out the next one.",
+   "parameters": {"type": "object", "properties": {}, "additionalProperties": false}},
+  {"name": "incident_close", "side_effect": true,
+   "description": "Close the open incident. error_code must be the FIRST error code in the incident's log, and the runbook fix for that code must already be applied to the config.",
+   "parameters": {"type": "object", "properties": {
+     "incident_id": {"type": "string", "description": "e.g. INC-03"},
+     "error_code": {"type": "string", "description": "e.g. E2041"}},
+     "required": ["incident_id", "error_code"], "additionalProperties": false}}
+]

@@ -1,0 +1,8 @@
+[
+  {"name": "log_search", "description": "Return lines of a log file matching a regular expression, in file order.",
+   "parameters": {"type": "object", "properties": {
+     "file": {"type": "string", "description": "Path relative to the working directory, e.g. logs/payments-03.log"},
+     "pattern": {"type": "string", "description": "Python regular expression"},
+     "max_results": {"type": "integer", "description": "Maximum lines to return (default 200)"}},
+     "required": ["file", "pattern"], "additionalProperties": false}}
+]

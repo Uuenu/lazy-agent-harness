@@ -1,0 +1,8 @@
+[
+  {"name": "runbook_open", "description": "Show the runbook intro (full text only on the first call).",
+   "parameters": {"type": "object", "properties": {}, "additionalProperties": false}},
+  {"name": "runbook_lookup", "description": "Return the runbook procedure and config fix for an error code.",
+   "parameters": {"type": "object", "properties": {
+     "error_code": {"type": "string", "description": "e.g. E2041"}},
+     "required": ["error_code"], "additionalProperties": false}}
+]
