@@ -141,3 +141,24 @@ def test_sliding_window_breaks_prefix(tmp_path):
     breaks = sum(1 for a, b in zip(llm.payloads, llm.payloads[1:])
                  if b["messages"][:len(a["messages"])] != a["messages"])
     assert breaks > 10
+
+
+def test_large_summary_does_not_cause_compaction_on_every_step(tmp_path):
+    fn, state = responder(40, summary="S" * 20000)          # ~5k-token summary in an 8k window
+    agent, llm = make_agent(tmp_path, [fn] * 400, window=8000, tool_output_limit=3000)
+    res = agent.run("T")
+    assert res.status == "done"
+    steps = [json.loads(l)["step"] for l in (res.run_dir / "events.jsonl").read_text().splitlines()
+             if json.loads(l)["event"] == "compaction"]
+    assert len(steps) >= 2 and min(b - a for a, b in zip(steps, steps[1:])) >= 3, steps   # was: every step
+    assert "[summary truncated to fit the window" in agent.messages[1]["content"]
+
+
+def test_compaction_result_is_below_target(tmp_path):
+    agent, llm, res, state = run(tmp_path, n=40)
+    rows = [json.loads(l) for l in (res.run_dir / "events.jsonl").read_text().splitlines()]
+    for r in rows:
+        if r["event"] == "compaction":
+            overhead = len(json.dumps(llm.payloads[0]["tools"])) // 4
+            assert r["after_est"] + overhead <= 0.375 * 6000 + 1
+

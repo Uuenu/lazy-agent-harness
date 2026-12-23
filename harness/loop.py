@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .compaction import Compactor, ContextMeter, split_tail
+from .compaction import Compactor, ContextMeter, digest, est_tokens, split_tail
 from .llm import LLMAuthError, LLMContextOverflow, LLMError
 from .skills import SkillSet
 from .tools import ToolOutcome, limit_output, redact, run_bash, scrubbed_env, validate_args
@@ -95,6 +95,7 @@ class Agent:
         self._usage_f = (self.run_dir / "usage.jsonl").open("a", encoding="utf-8")
         self._events_f = (self.run_dir / "events.jsonl").open("a", encoding="utf-8")
         self.total_prompt = 0
+        self._compaction_floor = 0
 
     # ---------- prompt ----------
     def _system_prompt(self) -> str:
@@ -145,10 +146,12 @@ class Agent:
 
     def _compact(self, step: int, est: int, reason: str):
         loaded = [(n, self.skills.skills[n].load_text()) for n in self.recent_skills if n in self.skills.skills]
+        overhead = est_tokens(len(json.dumps(self.tools, ensure_ascii=False)))
         res = self.compactor.compact(self.messages, self.task, self._summarize(step),
-                                     self.run_dir, loaded, est)
+                                     self.run_dir, loaded, est, overhead_tokens=overhead)
         self.messages = res.messages
         self.meter.reset()
+        self._compaction_floor = res.tokens_after_est + overhead + int(0.10 * self.cfg.window)
         self._event("compaction", step=step, reason=reason, before=est, after_est=res.tokens_after_est,
                     fallback=res.used_fallback, history=str(res.history_file))
 
@@ -162,7 +165,7 @@ class Agent:
             for step in range(1, self.cfg.max_steps + 1):
                 view = self._view()
                 est = self.meter.estimate(view, self.tools)
-                if self.compactor and self.compactor.should_compact(est):
+                if self.compactor and self.compactor.should_compact(est, self._compaction_floor):
                     self._compact(step, est, "threshold")
                     view = self._view()
                     est = self.meter.estimate(view, self.tools)

@@ -111,11 +111,27 @@ class Compactor:
         self.skills_share = skills_share
         self.count = 0
 
-    def should_compact(self, est: int) -> bool:
-        return est >= self.threshold * self.window
+    def should_compact(self, est: int, floor: int = 0) -> bool:
+        """floor: size right after the previous compaction plus a margin, so that a compaction that could
+        not get below the threshold is not repeated on every step."""
+        return est >= max(self.threshold * self.window, floor)
+
+    def _skills_block(self, loaded_skills: list[tuple[str, str]], tail_text: str):
+        budget = int(self.skills_share * self.window) * 4  # chars
+        verbatim, names = [], []
+        for name, text in loaded_skills:
+            if f"# Skill: {name}" in tail_text:
+                continue
+            if len(text) <= budget:
+                verbatim.append(text)
+                budget -= len(text)
+            else:
+                names.append(name)
+        return verbatim, names
 
     def compact(self, messages: list[dict], task: str, summarize: Callable[[list[dict]], str | None],
-                history_dir: Path, loaded_skills: list[tuple[str, str]], tokens_before: int) -> CompactionResult:
+                history_dir: Path, loaded_skills: list[tuple[str, str]], tokens_before: int,
+                overhead_tokens: int = 0) -> CompactionResult:
         """loaded_skills: (name, load_text), most recently used first."""
         self.count += 1
         history_dir.mkdir(parents=True, exist_ok=True)
@@ -133,26 +149,38 @@ class Compactor:
             summary, fallback = digest(messages), True
 
         cut = split_tail(messages, int(self.tail_share * self.window))
-        tail = messages[cut:]
-        tail_text = json.dumps(tail, ensure_ascii=False)
+        verbatim: list[str] = []
+        names: list[str] = []
+        summary = summary.strip()
+        target = int(self.target * self.window) - overhead_tokens
+        names_only = False
 
-        budget = int(self.skills_share * self.window) * 4  # chars
-        verbatim, names = [], []
-        for name, text in loaded_skills:
-            if f"# Skill: {name}" in tail_text:
-                continue
-            if len(text) <= budget:
-                verbatim.append(text)
-                budget -= len(text)
-            else:
-                names.append(name)
+        def build():
+            nonlocal verbatim, names
+            verbatim, names = self._skills_block(loaded_skills, json.dumps(messages[cut:], ensure_ascii=False))
+            if names_only:
+                names, verbatim = names + [t.split("\n", 1)[0].removeprefix("# Skill: ") for t in verbatim], []
+            parts = [task, "", "---", f"[Context compacted (#{self.count}). Summary of the work so far:]", summary]
+            if verbatim:
+                parts += ["", "[Skills in use, reproduced verbatim:]"] + verbatim
+            if names:
+                parts += ["", f"[Previously loaded skills, reload with load_skill if needed: {', '.join(names)}]"]
+            parts += ["", f"[Full history before this compaction: {hist} — grep it if a detail is missing.]"]
+            new = [messages[0], {"role": "user", "content": "\n".join(parts)}] + messages[cut:]
+            return new, est_tokens(sum(msg_chars(m) for m in new))
 
-        parts = [task, "", "---", f"[Context compacted (#{self.count}). Summary of the work so far:]", summary.strip()]
-        if verbatim:
-            parts += ["", "[Skills in use, reproduced verbatim:]"] + verbatim
-        if names:
-            parts += ["", f"[Previously loaded skills, reload with load_skill if needed: {', '.join(names)}]"]
-        parts += ["", f"[Full history before this compaction: {hist} — grep it if a detail is missing.]"]
-        new = [messages[0], {"role": "user", "content": "\n".join(parts)}] + tail
-        after = est_tokens(sum(msg_chars(m) for m in new))
+        new, after = build()
+        # Guarantee the result is below the target, or the next step would compact again (cache reset
+        # on every step). Give up, in this order: older tail steps, verbatim skills, the end of the summary.
+        while after > target and cut < len(messages):
+            later = [i for i in range(cut + 1, len(messages)) if messages[i]["role"] == "assistant"]
+            cut = later[0] if later else len(messages)
+            new, after = build()
+        if after > target and verbatim:
+            names_only = True
+            new, after = build()
+        if after > target:
+            keep = max(0, len(summary) - (after - target) * 4 - 200)
+            summary = summary[:keep] + "\n[summary truncated to fit the window; the full history file has the rest]"
+            new, after = build()
         return CompactionResult(new, hist, fallback, tokens_before, after)
