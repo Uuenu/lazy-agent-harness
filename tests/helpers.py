@@ -59,6 +59,9 @@ def make_skills(root: Path, handlers_py: str = "") -> SkillSet:
     e = root / "skills" / "extra"
     e.mkdir(parents=True, exist_ok=True)
     (e / "SKILL.md").write_text("---\nname: extra\ndescription: unused skill\n---\nNothing here.\n")
+    (e / "tools.json").write_text(json.dumps([{"name": "hang", "description": "never returns", "side_effect": True,
+                                               "parameters": {"type": "object", "properties": {}}}]))
+    (e / "tools.py").write_text("def hang(args, ctx):\n    import time\n    time.sleep(30)\n")
     return SkillSet.from_dir(root / "skills")
 
 

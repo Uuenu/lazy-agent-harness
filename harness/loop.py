@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -48,6 +49,7 @@ class AgentConfig:
     temperature: float | None = None   # None: omitted (Claude 4.7+ rejects temperature < 1)
     tool_output_limit: int = 6000
     bash_timeout: float = 120
+    tool_timeout: float = 60          # skill tool handlers (in-process)
     max_empty_retries: int = 2
     loop_hint_after: int = 3
     loop_stop_after: int = 6
@@ -339,6 +341,24 @@ class Agent:
             return ToolOutcome(f"Error: tool '{c.name}' failed inside the harness ({type(e).__name__}). "
                                "Outcome unknown: check state before retrying.", False, "unknown")
 
+    def _call_with_timeout(self, fn, args):
+        """In-process handlers cannot be killed; a daemon thread at least keeps the loop alive."""
+        box: dict = {}
+
+        def target():
+            try:
+                box["ok"] = fn(args, self.ctx)
+            except BaseException as e:   # re-raised in the loop thread
+                box["err"] = e
+        t = threading.Thread(target=target, daemon=True)
+        t.start()
+        t.join(self.cfg.tool_timeout)
+        if t.is_alive():
+            raise TimeoutError
+        if "err" in box:
+            raise box["err"]
+        return box["ok"]
+
     def _touch_skill(self, name: str):
         self.recent_skills = [name] + [n for n in self.recent_skills if n != name]
 
@@ -367,7 +387,13 @@ class Agent:
             return ToolOutcome(f"Error: tool '{name}' is not available in this environment. Nothing was executed.",
                                False, "no")
         try:
-            return ToolOutcome(str(tool.handler(args, self.ctx)))
+            return ToolOutcome(str(self._call_with_timeout(tool.handler, args)))
+        except TimeoutError:
+            self._event("skill_tool_timeout", tool=name, timeout=self.cfg.tool_timeout)
+            return ToolOutcome(f"Error: '{name}' did not finish within {self.cfg.tool_timeout:g}s. Outcome UNKNOWN"
+                               + (": the change may or may not have been applied. It was not retried. Check the "
+                                  "current state before calling it again." if tool.side_effect else
+                                  ". Try simpler arguments."), False, "unknown")
         except Exception as e:
             self._event("skill_tool_exception", tool=name, error=repr(e), tb=traceback.format_exc())
             if tool.side_effect:

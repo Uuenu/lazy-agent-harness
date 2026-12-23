@@ -184,7 +184,7 @@ def test_eager_mode_tools(tmp_path):
     agent, llm = make_agent(tmp_path, [resp(None, [call("add", {"a": 1, "b": 1})]), resp("ok")], lazy=False)
     agent.run("t")
     names = [t["function"]["name"] for t in llm.payloads[0]["tools"]]
-    assert names == ["bash", "add", "apply", "boom"]
+    assert names == ["bash", "add", "apply", "boom", "hang"]
     assert agent.messages[3]["content"] == "2"
 
 
@@ -194,3 +194,13 @@ def test_tool_call_without_name_does_not_poison_history(tmp_path):
     assert res.status == "done"
     assert agent.messages[2]["tool_calls"][0]["function"]["name"] == "unnamed_tool"
     assert "no function name" in agent.messages[3]["content"]
+
+
+def test_hanging_tool_does_not_freeze_the_loop(tmp_path):
+    import time
+    agent, _ = make_agent(tmp_path, [resp(None, [call("call_tool", {"name": "hang", "arguments": {}})]), resp("ok")],
+                          tool_timeout=0.5)
+    t = time.time()
+    res = agent.run("t")
+    assert res.status == "done" and time.time() - t < 5
+    assert "did not finish" in agent.messages[3]["content"] and "not retried" in agent.messages[3]["content"]
