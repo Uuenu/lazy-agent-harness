@@ -52,13 +52,21 @@ VARIANTS = {
 class Meter:
     """Transport wrapper: records usage of every request, whatever the client."""
 
-    def __init__(self, inner):
+    def __init__(self, inner, window: int | None = None):
         self.inner = inner
+        self.window = window   # real mode: emulate the same window for every variant
         self.rows = []
         self.last_message = None
 
     def __call__(self, url, data, headers, timeout):
         t0 = time.time()
+        if self.window:
+            p = json.loads(data)
+            est = len(json.dumps(p.get("tools", [])) + json.dumps(p["messages"], ensure_ascii=False)) // 4
+            if est + int(p.get("max_tokens") or 0) > self.window:
+                self.rows.append({"status": 400, "latency_s": 0, "request_bytes": len(data), "emulated_overflow": est})
+                return HTTPResult(400, json.dumps({"error": {"message":
+                    f"emulated: maximum context length is {self.window} tokens (estimated prompt {est})"}}))
         res = self.inner(url, data, headers, timeout)
         row = {"status": res.status, "latency_s": round(time.time() - t0, 3), "request_bytes": len(data)}
         if res.status == 200:
@@ -118,6 +126,8 @@ def run_original(transport, model: str, key: str, workdir: Path, run_dir: Path, 
     class _Requests:  # what the original calls as requests.post(url, json=..., headers=...)
         @staticmethod
         def post(url, json=None, headers=None, timeout=None):
+            if model.startswith("claude-"):   # Claude 4.7+ rejects temperature < 1 (HTTP 400)
+                json = {k: v for k, v in json.items() if k != "temperature"}
             return _Resp(transport(url, serialize(json), headers, timeout or (10, 600)))
 
     def call_tool(name, arguments):  # original-style dispatch over all tools, no validation
@@ -169,7 +179,8 @@ def one_run(variant: str, mode: str, i: int, out_dir: Path, max_steps: int) -> d
     if mode == "mock":
         meter, model, key = Meter(MockServer(WINDOW)), "mock", ""
     else:
-        meter, model, key = Meter(requests_transport), os.environ["LLM_MODEL"], os.environ.get("LLM_API_KEY", "")
+        meter = Meter(requests_transport, window=WINDOW)
+        model, key = os.environ["LLM_MODEL"], os.environ.get("LLM_API_KEY", "")
     t0 = time.time()
     if variant == "original":
         status, final, compactions = run_original(meter, model, key, workdir, run_dir, env, max_steps)
