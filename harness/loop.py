@@ -276,8 +276,7 @@ class Agent:
                 text = limit_output(text, self.cfg.tool_output_limit, self.run_dir / "outputs", c.name or "tool")
             sig = hashlib.sha1(f"{c.name}|{c.args_json}|{text}".encode()).hexdigest()
             self._last_sigs = (self._last_sigs + [sig])[-self.cfg.loop_stop_after:]
-            same = len(self._last_sigs) - next((i for i, s in enumerate(reversed(self._last_sigs)) if s != sig),
-                                               len(self._last_sigs))
+            same = next((i for i, s in enumerate(reversed(self._last_sigs)) if s != sig), len(self._last_sigs))
             if same >= self.cfg.loop_stop_after:
                 stop = "loop_detected"
             elif same >= self.cfg.loop_hint_after:
