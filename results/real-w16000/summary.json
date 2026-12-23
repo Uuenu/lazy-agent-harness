@@ -1,0 +1,82 @@
+[
+ {
+  "variant": "original",
+  "runs": 3,
+  "success": "0/3",
+  "closed_avg": 11.0,
+  "statuses": [
+   "crash:HTTPError"
+  ],
+  "steps_avg": 57,
+  "prompt_tokens_avg": 672809,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 3926,
+  "max_context_max": 16054,
+  "compactions_avg": 0.0
+ },
+ {
+  "variant": "lazy",
+  "runs": 3,
+  "success": "0/3",
+  "closed_avg": 13.3,
+  "statuses": [
+   "context_overflow"
+  ],
+  "steps_avg": 70,
+  "prompt_tokens_avg": 785620,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 6722,
+  "max_context_max": 17418,
+  "compactions_avg": 0.0
+ },
+ {
+  "variant": "compact",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 72,
+  "prompt_tokens_avg": 718801,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 8900,
+  "max_context_max": 12414,
+  "compactions_avg": 2.0
+ },
+ {
+  "variant": "full",
+  "runs": 3,
+  "success": "3/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 75,
+  "prompt_tokens_avg": 646904,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 10705,
+  "max_context_max": 12302,
+  "compactions_avg": 1.7
+ },
+ {
+  "variant": "sliding",
+  "runs": 3,
+  "success": "0/3",
+  "closed_avg": 14.0,
+  "statuses": [
+   "done"
+  ],
+  "steps_avg": 78,
+  "prompt_tokens_avg": 703648,
+  "cache_ratio": null,
+  "uncached_avg": null,
+  "completion_avg": 12776,
+  "max_context_max": 11091,
+  "compactions_avg": 0.0
+ }
+]
