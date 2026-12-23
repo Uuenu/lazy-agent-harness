@@ -1,0 +1,140 @@
+"""bash execution, output limiting, argument validation.
+
+Tool *errors* are returned as text for the model (it can react to them);
+nothing here raises into the loop for a model-caused problem.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import signal
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+SECRET_ENV_RE = re.compile(r"(^LLM_)|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
+
+
+@dataclass
+class ToolOutcome:
+    content: str
+    ok: bool = True
+    executed: str = "yes"  # "yes" | "no" | "unknown"
+
+
+def scrubbed_env(base: dict | None = None) -> dict:
+    """Child environment without the LLM key and other obvious secrets."""
+    base = dict(os.environ if base is None else base)
+    return {k: v for k, v in base.items() if not SECRET_ENV_RE.search(k)}
+
+
+def redact(text: str, secrets: list[str]) -> str:
+    for s in secrets:
+        if s and len(s) >= 6:
+            text = text.replace(s, "[REDACTED]")
+    return text
+
+
+def decode_output(raw: bytes) -> str:
+    if b"\x00" in raw[:8192]:
+        return f"[binary output, {len(raw)} bytes, not shown]"
+    return raw.decode("utf-8", errors="replace")
+
+
+def limit_output(text: str, limit: int, spill_dir: Path | None, label: str = "out") -> str:
+    """Keep head and tail; save the full text to a file the model can grep."""
+    if len(text) <= limit:
+        return text
+    head = text[: int(limit * 0.6)]
+    tail = text[-int(limit * 0.3):]
+    where = ""
+    if spill_dir is not None:
+        spill_dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:10]
+        path = spill_dir / f"{label}-{digest}.txt"
+        path.write_text(text, encoding="utf-8")
+        where = f" Full output: {path} (use grep/sed on it)."
+    omitted = len(text) - len(head) - len(tail)
+    return f"{head}\n\n[... {omitted} chars omitted of {len(text)}.{where}]\n\n{tail}"
+
+
+def run_bash(command: str, *, cwd: Path, timeout: float = 120, env: dict | None = None) -> ToolOutcome:
+    """Run via explicit `bash -c` in a new process group; on timeout kill the whole group."""
+    proc = subprocess.Popen(["bash", "-c", command], cwd=str(cwd), env=env if env is not None else scrubbed_env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, err = proc.communicate()
+        text = decode_output(out) + (f"\nSTDERR:\n{decode_output(err)}" if err else "")
+        return ToolOutcome(
+            f"Command timed out after {timeout:g}s; its process group was killed. "
+            f"It may have partially run: check state before re-running.\nPartial output:\n{text}",
+            ok=False, executed="unknown")
+    text = decode_output(out) + (f"\nSTDERR:\n{decode_output(err)}" if err else "")
+    return ToolOutcome(f"Exit code: {proc.returncode}\n{text}", ok=proc.returncode == 0)
+
+
+# ---------- argument validation (a small JSON-schema subset) ----------
+
+_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool,
+          "array": list, "object": dict}
+
+
+def _coerce(value, typ):
+    """Unambiguous coercions only: "5"->5, "2.5"->2.5, "true"->True, 5->"5"."""
+    if typ == "integer" and isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+        return int(value.strip()), True
+    if typ == "integer" and isinstance(value, float) and value.is_integer():
+        return int(value), True
+    if typ == "number" and isinstance(value, str):
+        try:
+            return float(value.strip()) if "." in value else int(value.strip()), True
+        except ValueError:
+            return value, False
+    if typ == "boolean" and isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true", True
+    if typ == "string" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value), True
+    return value, False
+
+
+def _type_ok(value, typ) -> bool:
+    if typ in ("integer", "number") and isinstance(value, bool):
+        return False
+    return isinstance(value, _TYPES.get(typ, object))
+
+
+def validate_args(args, schema: dict) -> tuple[dict, list[str]]:
+    """Return (possibly coerced args, list of errors). Empty errors == valid."""
+    if not isinstance(args, dict):
+        return {}, [f"arguments must be a JSON object, got {type(args).__name__}"]
+    props = schema.get("properties", {})
+    errors, out = [], dict(args)
+    for req in schema.get("required", []):
+        if req not in out:
+            errors.append(f"missing required argument '{req}'")
+    if schema.get("additionalProperties") is False:
+        for k in out:
+            if k not in props:
+                errors.append(f"unknown argument '{k}' (allowed: {', '.join(sorted(props)) or 'none'})")
+    for k, spec in props.items():
+        if k not in out:
+            continue
+        typ = spec.get("type")
+        if typ and not _type_ok(out[k], typ):
+            new, changed = _coerce(out[k], typ)
+            if changed and _type_ok(new, typ):
+                out[k] = new
+            else:
+                errors.append(f"argument '{k}' must be {typ}, got {type(out[k]).__name__}")
+                continue
+        if "enum" in spec and out[k] not in spec["enum"]:
+            errors.append(f"argument '{k}' must be one of {spec['enum']}")
+    return out, errors
